@@ -5,12 +5,17 @@ import { HashResults } from "@/components/HashResults";
 import { QuotaWarning } from "@/components/QuotaWarning";
 import { supabase } from "@/integrations/supabase/client";
 import { Shield, Terminal } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 
 export interface HashResult {
   input_hash: string;
   md5: string | null;
   sha1: string | null;
   sha256: string | null;
+  malicious: number | null;
+  suspicious: number | null;
+  total_engines: number | null;
+  detection_ratio: string | null;
   error: string | null;
 }
 
@@ -21,6 +26,7 @@ const Index = () => {
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [progress, setProgress] = useState(0);
+  const [maliciousOnly, setMaliciousOnly] = useState(false);
 
   const handleLookup = useCallback(async () => {
     if (hashes.length === 0) return;
@@ -49,11 +55,16 @@ const Index = () => {
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
 
-    const headers = ["input_hash", ...selectedColumns, "error"];
-    const rows = results.map((r) =>
+    let exportResults = results;
+    if (maliciousOnly) {
+      exportResults = results.filter((r) => (r.malicious ?? 0) + (r.suspicious ?? 0) > 0);
+    }
+
+    const headers = ["input_hash", ...selectedColumns, "detection_ratio", "error"];
+    const rows = exportResults.map((r) =>
       headers.map((h) => {
         const val = r[h as keyof HashResult];
-        return val === null ? "" : String(val);
+        return val === null || val === undefined ? "" : String(val);
       })
     );
 
@@ -65,7 +76,7 @@ const Index = () => {
     a.download = "hash_results.csv";
     a.click();
     URL.revokeObjectURL(url);
-  }, [results, selectedColumns]);
+  }, [results, selectedColumns, maliciousOnly]);
 
   return (
     <div className="min-h-screen bg-background scanline">
@@ -100,12 +111,24 @@ const Index = () => {
             </button>
 
             {results.length > 0 && (
-              <button
-                onClick={handleExportCSV}
-                className="px-6 py-3 rounded-md font-mono text-sm font-semibold bg-accent text-accent-foreground hover:opacity-90 transition-all"
-              >
-                Export CSV
-              </button>
+              <div className="flex items-center gap-4">
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="malicious-only"
+                    checked={maliciousOnly}
+                    onCheckedChange={(v) => setMaliciousOnly(v === true)}
+                  />
+                  <label htmlFor="malicious-only" className="text-xs font-mono text-muted-foreground cursor-pointer">
+                    Export malicious only
+                  </label>
+                </div>
+                <button
+                  onClick={handleExportCSV}
+                  className="px-6 py-3 rounded-md font-mono text-sm font-semibold bg-accent text-accent-foreground hover:opacity-90 transition-all"
+                >
+                  Export CSV
+                </button>
+              </div>
             )}
           </div>
 

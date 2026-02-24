@@ -11,6 +11,10 @@ interface HashResult {
   md5: string | null;
   sha1: string | null;
   sha256: string | null;
+  malicious: number | null;
+  suspicious: number | null;
+  total_engines: number | null;
+  detection_ratio: string | null;
   error: string | null;
 }
 
@@ -22,38 +26,44 @@ async function lookupHash(
   apiKey: string
 ): Promise<HashResult> {
   const trimmed = hash.trim();
-  if (!trimmed) return { input_hash: hash, md5: null, sha1: null, sha256: null, error: "Empty hash" };
+  const emptyResult: HashResult = { input_hash: hash, md5: null, sha1: null, sha256: null, malicious: null, suspicious: null, total_engines: null, detection_ratio: null, error: "Empty hash" };
+  if (!trimmed) return emptyResult;
 
   try {
     const res = await fetch(`https://www.virustotal.com/api/v3/files/${trimmed}`, {
       headers: { "x-apikey": apiKey },
     });
 
-    if (res.status === 429) {
-      return { input_hash: trimmed, md5: null, sha1: null, sha256: null, error: "QUOTA_EXCEEDED" };
-    }
+    const nullResult = (error: string): HashResult => ({ input_hash: trimmed, md5: null, sha1: null, sha256: null, malicious: null, suspicious: null, total_engines: null, detection_ratio: null, error });
 
-    if (res.status === 404) {
-      return { input_hash: trimmed, md5: null, sha1: null, sha256: null, error: "Not found in VirusTotal" };
-    }
-
+    if (res.status === 429) return nullResult("QUOTA_EXCEEDED");
+    if (res.status === 404) return nullResult("Not found in VirusTotal");
     if (!res.ok) {
       const body = await res.text();
-      return { input_hash: trimmed, md5: null, sha1: null, sha256: null, error: `VT API error ${res.status}: ${body}` };
+      return nullResult(`VT API error ${res.status}: ${body}`);
     }
 
     const data = await res.json();
     const attrs = data.data?.attributes;
+    const stats = attrs?.last_analysis_stats;
+    const mal = stats?.malicious ?? 0;
+    const sus = stats?.suspicious ?? 0;
+    const totalEngines = stats ? Object.values(stats).reduce((a: number, b: any) => a + (Number(b) || 0), 0) : null;
+    const detectionRatio = totalEngines !== null ? `${mal + sus}/${totalEngines}` : null;
 
     return {
       input_hash: trimmed,
       md5: attrs?.md5 ?? null,
       sha1: attrs?.sha1 ?? null,
       sha256: attrs?.sha256 ?? null,
+      malicious: mal,
+      suspicious: sus,
+      total_engines: totalEngines,
+      detection_ratio: detectionRatio,
       error: null,
     };
   } catch (e) {
-    return { input_hash: trimmed, md5: null, sha1: null, sha256: null, error: String(e) };
+    return nullResult(String(e));
   }
 }
 
@@ -86,7 +96,7 @@ serve(async (req) => {
 
     for (let i = 0; i < limited.length; i++) {
       if (quotaExceeded) {
-        results.push({ input_hash: limited[i].trim(), md5: null, sha1: null, sha256: null, error: "QUOTA_EXCEEDED" });
+        results.push({ input_hash: limited[i].trim(), md5: null, sha1: null, sha256: null, malicious: null, suspicious: null, total_engines: null, detection_ratio: null, error: "QUOTA_EXCEEDED" });
         continue;
       }
 

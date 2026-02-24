@@ -25,6 +25,7 @@ export const HashResults = ({ results, columns }: HashResultsProps) => {
                   {COLUMN_LABELS[c] ?? c}
                 </th>
               ))}
+              <th className="text-left px-3 py-2 text-muted-foreground font-semibold">Detection</th>
               <th className="text-left px-3 py-2 text-muted-foreground font-semibold">Status</th>
             </tr>
           </thead>
@@ -40,6 +41,13 @@ export const HashResults = ({ results, columns }: HashResultsProps) => {
                     </td>
                   );
                 })}
+                <td className="px-3 py-2 font-semibold">
+                  {r.detection_ratio ? (
+                    <span className={(r.malicious ?? 0) + (r.suspicious ?? 0) > 0 ? "text-destructive" : "text-accent"}>
+                      {r.detection_ratio}
+                    </span>
+                  ) : "—"}
+                </td>
                 <td className="px-3 py-2">
                   {r.error ? (
                     <span className="inline-flex items-center gap-1 text-destructive">

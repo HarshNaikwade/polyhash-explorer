@@ -1,6 +1,5 @@
 import { useState, useCallback, useEffect } from "react";
 import { HashInput } from "@/components/HashInput";
-import { HashOptions } from "@/components/HashOptions";
 import { HashResults } from "@/components/HashResults";
 import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
@@ -23,7 +22,7 @@ const STORAGE_KEY = "hashLookupProgress";
 
 const HashChecker = () => {
   const [hashes, setHashes] = useState<string[]>([]);
-  const [selectedColumns, setSelectedColumns] = useState<string[]>(["md5", "sha1", "sha256"]);
+  const selectedColumns = ["md5", "sha1", "sha256"];
   const [results, setResults] = useState<HashResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
@@ -121,7 +120,6 @@ const HashChecker = () => {
   return (
     <div className="space-y-6">
       <HashInput onHashesChange={setHashes} />
-      <HashOptions selected={selectedColumns} onChange={setSelectedColumns} />
 
       <div className="flex flex-wrap gap-3">
         <button

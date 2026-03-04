@@ -1,4 +1,4 @@
-import type { HashResult } from "@/pages/Index";
+import type { HashResult } from "@/pages/HashChecker";
 import { AlertTriangle } from "lucide-react";
 
 interface HashResultsProps {
@@ -32,7 +32,7 @@ export const HashResults = ({ results, columns }: HashResultsProps) => {
           <tbody>
             {results.map((r, i) => (
               <tr key={i} className="border-t border-border hover:bg-muted/50 transition-colors">
-                <td className="px-3 py-2 text-foreground max-w-[200px] truncate">{r.input_hash}</td>
+                <td className="px-3 py-2 text-foreground max-w-[200px] truncate">{r.input}</td>
                 {columns.map((c) => {
                   const val = r[c as keyof HashResult];
                   return (

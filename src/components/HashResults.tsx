@@ -12,6 +12,16 @@ const COLUMN_LABELS: Record<string, string> = {
   sha256: "SHA-256",
 };
 
+function friendlyError(err: string): string {
+  if (err === "QUOTA_EXCEEDED") return "Quota exceeded";
+  if (err.includes("Not a valid")) return err;
+  if (err.includes("not found")) return err;
+  if (err.includes("API error")) return err;
+  if (err.includes("Failed to fetch") || err.includes("NetworkError")) return "Network error";
+  if (err.includes("timed out") || err.includes("timeout")) return "Request timed out";
+  return "Lookup failed";
+}
+
 export const HashResults = ({ results, columns }: HashResultsProps) => {
   return (
     <div className="border border-border rounded-md overflow-hidden">
@@ -52,7 +62,7 @@ export const HashResults = ({ results, columns }: HashResultsProps) => {
                   {r.error ? (
                     <span className="inline-flex items-center gap-1 text-destructive">
                       <AlertTriangle className="w-3 h-3" />
-                      {r.error === "QUOTA_EXCEEDED" ? "Quota exceeded" : r.error}
+                      {friendlyError(r.error)}
                     </span>
                   ) : (
                     <span className="text-accent">✓</span>

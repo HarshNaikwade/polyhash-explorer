@@ -15,7 +15,7 @@ const Index = () => {
           <div className="inline-flex items-center gap-3 mb-4">
             <Shield className="w-8 h-8 text-primary animate-pulse-glow" />
             <h1 className="text-4xl font-bold font-display tracking-tight text-foreground glow-text">
-              Hash Resolver
+              SOC Tool
             </h1>
             <Terminal className="w-8 h-8 text-primary animate-pulse-glow" />
           </div>

@@ -47,11 +47,15 @@ serve(async (req) => {
       return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
     }
     if (res.status === 404) {
-      return jsonResponse({ result: { input: trimmed, error: "Not found in VirusTotal" } });
+      const label = lookupType === "ip" ? "IP" : "Hash";
+      return jsonResponse({ result: { input: trimmed, error: `${label} not found in VirusTotal` } });
+    }
+    if (res.status === 400) {
+      const label = lookupType === "ip" ? "Not a valid IP address" : "Not a valid hash";
+      return jsonResponse({ result: { input: trimmed, error: label } });
     }
     if (!res.ok) {
-      const body = await res.text();
-      return jsonResponse({ result: { input: trimmed, error: `VT API error ${res.status}: ${body}` } });
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
     }
 
     const data = await res.json();

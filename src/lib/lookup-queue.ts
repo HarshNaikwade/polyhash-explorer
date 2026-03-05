@@ -1,10 +1,10 @@
-import { supabase } from "@/integrations/supabase/client";
-
 const BATCH_SIZE = 4;
 const BATCH_DELAY_MS = 60_000;
 const RETRY_DELAY_MS = 10_000;
 const MAX_RETRIES = 3;
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:3001";
 
 interface CacheEntry<T> {
   timestamp: number;
@@ -23,7 +23,6 @@ function getCache<T>(storageKey: string): Record<string, CacheEntry<T>> {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     const now = Date.now();
-    // Prune expired entries
     const valid: Record<string, CacheEntry<T>> = {};
     for (const [k, v] of Object.entries(parsed)) {
       const entry = v as CacheEntry<T>;
@@ -42,7 +41,7 @@ function setCache<T>(storageKey: string, key: string, data: T) {
   cache[key] = { timestamp: Date.now(), data };
   try {
     localStorage.setItem(storageKey + "_cache", JSON.stringify(cache));
-  } catch { }
+  } catch {}
 }
 
 function loadState<T>(storageKey: string): QueueState<T> | null {
@@ -58,13 +57,13 @@ function loadState<T>(storageKey: string): QueueState<T> | null {
 function saveState<T>(storageKey: string, state: QueueState<T>) {
   try {
     localStorage.setItem(storageKey, JSON.stringify(state));
-  } catch { }
+  } catch {}
 }
 
 function clearState(storageKey: string) {
   try {
     localStorage.removeItem(storageKey);
-  } catch { }
+  } catch {}
 }
 
 export interface LookupCallbacks<T> {
@@ -79,10 +78,16 @@ async function singleLookup(
   retries = 0
 ): Promise<any> {
   try {
-    const { data, error } = await supabase.functions.invoke("lookup-hashes", {
-      body: { type, value },
+    const res = await fetch(`${API_BASE}/api/lookup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ type, value }),
     });
-    if (error) throw error;
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`HTTP ${res.status}: ${text}`);
+    }
+    const data = await res.json();
     return data.result;
   } catch (e: any) {
     if (retries < MAX_RETRIES) {
@@ -108,12 +113,10 @@ export async function startLookup<T>(
   const cache = getCache<T>(storageKey);
   const unique = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
 
-  // Check for saved state (resume)
   let state = loadState<T>(storageKey);
   if (state && state.pending.length > 0) {
-    // Resume - keep completed results and pending
+    // Resume
   } else {
-    // Fresh start - check cache for already resolved items
     const completed: string[] = [];
     const pending: string[] = [];
     const results: Record<string, T> = {};
@@ -130,12 +133,7 @@ export async function startLookup<T>(
   }
 
   const total = state.completed.length + state.pending.length;
-  // Report initial progress with cached results
-  callbacks.onProgress(
-    state.completed.length,
-    total,
-    Object.values(state.results)
-  );
+  callbacks.onProgress(state.completed.length, total, Object.values(state.results));
 
   let quotaExceeded = false;
 
@@ -151,7 +149,6 @@ export async function startLookup<T>(
 
       if (result.error === "QUOTA_EXCEEDED") {
         quotaExceeded = true;
-        // Don't remove from pending - can retry later
         break;
       }
 
@@ -161,16 +158,11 @@ export async function startLookup<T>(
       setCache(storageKey, item, result as T);
       saveState(storageKey, state);
 
-      callbacks.onProgress(
-        state.completed.length,
-        total,
-        Object.values(state.results)
-      );
+      callbacks.onProgress(state.completed.length, total, Object.values(state.results));
     }
 
     if (quotaExceeded) break;
 
-    // Wait between batches if more pending
     if (state.pending.length > 0) {
       await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
     }

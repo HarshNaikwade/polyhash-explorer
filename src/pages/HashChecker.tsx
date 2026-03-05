@@ -11,6 +11,7 @@ export interface HashResult {
   md5: string | null;
   sha1: string | null;
   sha256: string | null;
+  file_name: string | null;
   malicious: number | null;
   suspicious: number | null;
   total_engines: number | null;
@@ -22,7 +23,6 @@ const STORAGE_KEY = "hashLookupProgress";
 
 const HashChecker = () => {
   const [hashes, setHashes] = useState<string[]>([]);
-  const selectedColumns = ["md5", "sha1", "sha256"];
   const [results, setResults] = useState<HashResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
@@ -64,8 +64,6 @@ const HashChecker = () => {
     setResults([]);
     setQuotaExceeded(false);
     setProgress({ completed: 0, total: hashes.length });
-
-    // Clear any old state
     localStorage.removeItem(STORAGE_KEY);
 
     startLookup<HashResult>("hash", hashes, STORAGE_KEY, {
@@ -98,7 +96,7 @@ const HashChecker = () => {
       exportResults = results.filter((r) => (r.malicious ?? 0) + (r.suspicious ?? 0) > 0);
     }
 
-    const headers = ["input_hash", ...selectedColumns, "detection_ratio", "error"];
+    const headers = ["input_hash", "file_name", "md5", "sha1", "sha256", "detection_ratio", "error"];
     const rows = exportResults.map((r) =>
       headers.map((h) => {
         const key = h === "input_hash" ? "input" : h;
@@ -115,7 +113,7 @@ const HashChecker = () => {
     a.download = "hash_results.csv";
     a.click();
     URL.revokeObjectURL(url);
-  }, [results, selectedColumns, maliciousOnly]);
+  }, [results, maliciousOnly]);
 
   return (
     <div className="space-y-6">
@@ -162,7 +160,7 @@ const HashChecker = () => {
 
       {quotaExceeded && <QuotaWarning />}
 
-      {results.length > 0 && <HashResults results={results} columns={selectedColumns} />}
+      {results.length > 0 && <HashResults results={results} />}
     </div>
   );
 };

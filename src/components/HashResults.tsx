@@ -10,6 +10,7 @@ const COLUMN_LABELS: Record<string, string> = {
   md5: "MD5",
   sha1: "SHA-1",
   sha256: "SHA-256",
+  file_name: "File / Program",
 };
 
 function friendlyError(err: string): string {
@@ -45,9 +46,10 @@ export const HashResults = ({ results, columns }: HashResultsProps) => {
                 <td className="px-3 py-2 text-foreground max-w-[200px] truncate">{r.input}</td>
                 {columns.map((c) => {
                   const val = r[c as keyof HashResult];
+                  const display = c === "file_name" ? (val ?? "Unknown") : (val ?? "—");
                   return (
                     <td key={c} className="px-3 py-2 text-foreground/80 max-w-[200px] truncate">
-                      {val ?? "—"}
+                      {display}
                     </td>
                   );
                 })}

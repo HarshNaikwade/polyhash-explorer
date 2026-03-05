@@ -84,12 +84,18 @@ serve(async (req) => {
       });
     }
 
+    const fileName =
+      attrs?.meaningful_name ??
+      (Array.isArray(attrs?.names) && attrs.names.length > 0 ? attrs.names[0] : null) ??
+      null;
+
     return jsonResponse({
       result: {
         input: trimmed,
         md5: attrs?.md5 ?? null,
         sha1: attrs?.sha1 ?? null,
         sha256: attrs?.sha256 ?? null,
+        file_name: fileName,
         malicious: mal,
         suspicious: sus,
         total_engines: totalEngines,

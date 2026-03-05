@@ -11,6 +11,7 @@ export interface HashResult {
   md5: string | null;
   sha1: string | null;
   sha256: string | null;
+  file_name: string | null;
   malicious: number | null;
   suspicious: number | null;
   total_engines: number | null;
@@ -22,7 +23,7 @@ const STORAGE_KEY = "hashLookupProgress";
 
 const HashChecker = () => {
   const [hashes, setHashes] = useState<string[]>([]);
-  const selectedColumns = ["md5", "sha1", "sha256"];
+  const selectedColumns = ["md5", "sha1", "sha256", "file_name"];
   const [results, setResults] = useState<HashResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);

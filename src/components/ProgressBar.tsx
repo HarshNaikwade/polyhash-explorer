@@ -1,15 +1,21 @@
 interface ProgressBarProps {
   completed: number;
   total: number;
+  totalIndicators?: number;
 }
 
-export const ProgressBar = ({ completed, total }: ProgressBarProps) => {
+export const ProgressBar = ({ completed, total, totalIndicators }: ProgressBarProps) => {
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+  const label =
+    totalIndicators && totalIndicators > total
+      ? `Processing ${completed} of ${total} unique lookups for ${totalIndicators} indicators`
+      : `Processing ${completed} / ${total}`;
 
   return (
     <div className="space-y-1">
       <div className="flex justify-between text-xs font-mono text-muted-foreground">
-        <span>Processing {completed} / {total}</span>
+        <span>{label}</span>
         <span>{pct}%</span>
       </div>
       <div className="w-full h-2 bg-muted rounded-full overflow-hidden">

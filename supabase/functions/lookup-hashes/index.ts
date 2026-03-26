@@ -14,6 +14,24 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function getStats(attrs: any) {
+  const stats = attrs?.last_analysis_stats;
+  const mal = stats?.malicious ?? 0;
+  const sus = stats?.suspicious ?? 0;
+  const totalEngines = stats
+    ? Object.values(stats).reduce((a: number, b: any) => a + (Number(b) || 0), 0)
+    : null;
+  const detectionRatio = totalEngines !== null ? `${mal + sus}/${totalEngines}` : null;
+  return { mal, sus, totalEngines, detectionRatio };
+}
+
+function flattenCategories(cats: any): string | null {
+  if (!cats || typeof cats !== "object") return null;
+  const vals = Object.values(cats).filter(Boolean);
+  const unique = [...new Set(vals as string[])];
+  return unique.length > 0 ? unique.join(", ") : null;
+}
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -32,27 +50,109 @@ serve(async (req) => {
     }
 
     const trimmed = value.trim();
-    const lookupType = type === "ip" ? "ip" : "hash";
+    const lookupType = type ?? "hash";
 
-    const url =
-      lookupType === "ip"
-        ? `https://www.virustotal.com/api/v3/ip_addresses/${trimmed}`
-        : `https://www.virustotal.com/api/v3/files/${trimmed}`;
+    // Build URL based on type
+    let url: string;
+    let method = "GET";
+    let body: string | undefined;
+
+    switch (lookupType) {
+      case "ip":
+        url = `https://www.virustotal.com/api/v3/ip_addresses/${trimmed}`;
+        break;
+      case "url": {
+        // URL lookup requires POST to get scan ID, then GET for results
+        const scanRes = await fetch("https://www.virustotal.com/api/v3/urls", {
+          method: "POST",
+          headers: {
+            "x-apikey": apiKey,
+            "Content-Type": "application/x-www-form-urlencoded",
+          },
+          body: `url=${encodeURIComponent(trimmed)}`,
+        });
+
+        if (scanRes.status === 429) {
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+        }
+        if (!scanRes.ok) {
+          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
+        }
+
+        const scanData = await scanRes.json();
+        const analysisId = scanData.data?.id;
+
+        if (!analysisId) {
+          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } });
+        }
+
+        // Wait briefly then fetch analysis
+        await new Promise((r) => setTimeout(r, 3000));
+
+        const analysisRes = await fetch(
+          `https://www.virustotal.com/api/v3/analyses/${analysisId}`,
+          { headers: { "x-apikey": apiKey } }
+        );
+
+        if (analysisRes.status === 429) {
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+        }
+        if (!analysisRes.ok) {
+          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } });
+        }
+
+        const analysisData = await analysisRes.json();
+        const aAttrs = analysisData.data?.attributes;
+        const aStats = aAttrs?.stats;
+        const aMal = aStats?.malicious ?? 0;
+        const aSus = aStats?.suspicious ?? 0;
+        const aTotal = aStats
+          ? Object.values(aStats).reduce((a: number, b: any) => a + (Number(b) || 0), 0)
+          : null;
+
+        return jsonResponse({
+          result: {
+            input: trimmed,
+            malicious: aMal,
+            suspicious: aSus,
+            total_engines: aTotal,
+            detection_ratio: aTotal !== null ? `${aMal + aSus}/${aTotal}` : null,
+            categories: null,
+            reputation: null,
+            error: null,
+          },
+        });
+      }
+      case "domain":
+        url = `https://www.virustotal.com/api/v3/domains/${trimmed}`;
+        break;
+      default: // hash
+        url = `https://www.virustotal.com/api/v3/files/${trimmed}`;
+        break;
+    }
 
     const res = await fetch(url, {
+      method,
       headers: { "x-apikey": apiKey },
+      ...(body ? { body } : {}),
     });
 
     if (res.status === 429) {
       return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
     }
+
+    const typeLabels: Record<string, string> = {
+      ip: "IP",
+      hash: "Hash",
+      domain: "Domain",
+      url: "URL",
+    };
+
     if (res.status === 404) {
-      const label = lookupType === "ip" ? "IP" : "Hash";
-      return jsonResponse({ result: { input: trimmed, error: `${label} not found in VirusTotal` } });
+      return jsonResponse({ result: { input: trimmed, error: `${typeLabels[lookupType] ?? "Item"} not found in VirusTotal` } });
     }
     if (res.status === 400) {
-      const label = lookupType === "ip" ? "Not a valid IP address" : "Not a valid hash";
-      return jsonResponse({ result: { input: trimmed, error: label } });
+      return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } });
     }
     if (!res.ok) {
       return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
@@ -60,13 +160,7 @@ serve(async (req) => {
 
     const data = await res.json();
     const attrs = data.data?.attributes;
-    const stats = attrs?.last_analysis_stats;
-    const mal = stats?.malicious ?? 0;
-    const sus = stats?.suspicious ?? 0;
-    const totalEngines = stats
-      ? Object.values(stats).reduce((a: number, b: any) => a + (Number(b) || 0), 0)
-      : null;
-    const detectionRatio = totalEngines !== null ? `${mal + sus}/${totalEngines}` : null;
+    const { mal, sus, totalEngines, detectionRatio } = getStats(attrs);
 
     if (lookupType === "ip") {
       return jsonResponse({
@@ -84,6 +178,22 @@ serve(async (req) => {
       });
     }
 
+    if (lookupType === "domain") {
+      return jsonResponse({
+        result: {
+          input: trimmed,
+          malicious: mal,
+          suspicious: sus,
+          total_engines: totalEngines,
+          detection_ratio: detectionRatio,
+          categories: flattenCategories(attrs?.categories),
+          reputation: attrs?.reputation ?? null,
+          error: null,
+        },
+      });
+    }
+
+    // Hash lookup
     const fileName =
       attrs?.meaningful_name ??
       (Array.isArray(attrs?.names) && attrs.names.length > 0 ? attrs.names[0] : null) ??

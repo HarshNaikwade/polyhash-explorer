@@ -1,9 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
-import { HashInput } from "@/components/HashInput";
-import { HashResults } from "@/components/HashResults";
+import { LookupInput } from "@/components/LookupInput";
+import { ResultsTable, type ColumnDef } from "@/components/ResultsTable";
+import { ProviderSelector } from "@/components/ProviderSelector";
 import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { startLookup, stopLookup } from "@/lib/lookup-queue";
+import { exportCSV } from "@/lib/csv-export";
+import { getProvider } from "@/lib/providers";
 import { Checkbox } from "@/components/ui/checkbox";
 
 export interface HashResult {
@@ -21,16 +24,37 @@ export interface HashResult {
 
 const STORAGE_KEY = "hashLookupProgress";
 
+const COLUMNS: ColumnDef[] = [
+  { key: "input", label: "Input Hash" },
+  { key: "md5", label: "MD5" },
+  { key: "sha1", label: "SHA-1" },
+  { key: "sha256", label: "SHA-256" },
+  { key: "file_name", label: "File / Program", fallback: "Unknown" },
+  {
+    key: "detection_ratio",
+    label: "Detection",
+    render: (val, row) =>
+      val ? (
+        <span className={(row.malicious ?? 0) + (row.suspicious ?? 0) > 0 ? "text-destructive" : "text-accent"}>
+          {val}
+        </span>
+      ) : (
+        "—"
+      ),
+  },
+];
+
 const HashChecker = () => {
-  const [hashes, setHashes] = useState<string[]>([]);
-  const selectedColumns = ["md5", "sha1", "sha256", "file_name"];
+  const [allValues, setAllValues] = useState<string[]>([]);
+  const [provider, setProvider] = useState("virustotal");
   const [results, setResults] = useState<HashResult[]>([]);
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
   const [maliciousOnly, setMaliciousOnly] = useState(false);
 
-  // Auto-resume on mount
+  const uniqueCount = new Set(allValues.map((v) => v.trim()).filter(Boolean)).size;
+
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
@@ -38,8 +62,9 @@ const HashChecker = () => {
         const state = JSON.parse(saved);
         if (state.pending?.length > 0) {
           setLoading(true);
-          const allValues = [...state.completed, ...state.pending];
-          startLookup<HashResult>("hash", allValues, STORAGE_KEY, {
+          const resumeValues = [...state.completed, ...state.pending];
+          const prov = getProvider(provider);
+          startLookup<HashResult>("hash", resumeValues, STORAGE_KEY, prov?.edgeFunction ?? "lookup-hashes", {
             onProgress: (completed, total, res) => {
               setProgress({ completed, total });
               setResults([...res]);
@@ -59,17 +84,16 @@ const HashChecker = () => {
     } catch {}
   }, []);
 
-  const handleLookup = useCallback(async () => {
-    if (hashes.length === 0) return;
+  const handleLookup = useCallback(() => {
+    if (allValues.length === 0) return;
     setLoading(true);
     setResults([]);
     setQuotaExceeded(false);
-    setProgress({ completed: 0, total: hashes.length });
-
-    // Clear any old state
+    setProgress({ completed: 0, total: uniqueCount });
     localStorage.removeItem(STORAGE_KEY);
 
-    startLookup<HashResult>("hash", hashes, STORAGE_KEY, {
+    const prov = getProvider(provider);
+    startLookup<HashResult>("hash", allValues, STORAGE_KEY, prov?.edgeFunction ?? "lookup-hashes", {
       onProgress: (completed, total, res) => {
         setProgress({ completed, total });
         setResults([...res]);
@@ -84,7 +108,7 @@ const HashChecker = () => {
         setLoading(false);
       },
     });
-  }, [hashes]);
+  }, [allValues, uniqueCount, provider]);
 
   const handleStop = useCallback(() => {
     stopLookup();
@@ -93,39 +117,41 @@ const HashChecker = () => {
 
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
-
     let exportResults = results;
     if (maliciousOnly) {
       exportResults = results.filter((r) => (r.malicious ?? 0) + (r.suspicious ?? 0) > 0);
     }
-
-    const headers = ["input_hash", ...selectedColumns, "detection_ratio", "error"];
-    const rows = exportResults.map((r) =>
-      headers.map((h) => {
-        const key = h === "input_hash" ? "input" : h;
-        const val = r[key as keyof HashResult];
-        return val === null || val === undefined ? "" : String(val);
-      })
+    exportCSV(
+      exportResults,
+      [
+        { key: "input", label: "Input Hash" },
+        { key: "md5", label: "MD5" },
+        { key: "sha1", label: "SHA-1" },
+        { key: "sha256", label: "SHA-256" },
+        { key: "file_name", label: "File / Program" },
+        { key: "detection_ratio", label: "Detection Ratio" },
+        { key: "error", label: "Error" },
+      ],
+      "hash_results.csv"
     );
-
-    const csv = [headers.join(","), ...rows.map((r) => r.map((v) => `"${v}"`).join(","))].join("\n");
-    const blob = new Blob([csv], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "hash_results.csv";
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [results, selectedColumns, maliciousOnly]);
+  }, [results, maliciousOnly]);
 
   return (
     <div className="space-y-6">
-      <HashInput onHashesChange={setHashes} />
+      <div className="flex items-center gap-4">
+        <ProviderSelector type="hash" selected={provider} onChange={setProvider} />
+      </div>
+
+      <LookupInput
+        label="Paste hashes (one per line, comma, or semicolon separated)"
+        placeholder={"e4d909c290d0fb1ca068ffaddf22cbd0\n5d41402abc4b2a76b9719d911017c592\n..."}
+        onValuesChange={setAllValues}
+      />
 
       <div className="flex flex-wrap gap-3">
         <button
           onClick={loading ? handleStop : handleLookup}
-          disabled={!loading && hashes.length === 0}
+          disabled={!loading && allValues.length === 0}
           className={`flex-1 py-3 rounded-md font-mono text-sm font-semibold transition-all ${
             loading
               ? "bg-destructive text-destructive-foreground hover:opacity-90"
@@ -134,7 +160,7 @@ const HashChecker = () => {
         >
           {loading
             ? `Stop (${progress.completed}/${progress.total})`
-            : `Lookup ${hashes.length} hash${hashes.length !== 1 ? "es" : ""}`}
+            : `Lookup ${allValues.length} hash${allValues.length !== 1 ? "es" : ""}${allValues.length !== uniqueCount ? ` (${uniqueCount} unique)` : ""}`}
         </button>
 
         {results.length > 0 && (
@@ -159,11 +185,9 @@ const HashChecker = () => {
         )}
       </div>
 
-      {loading && <ProgressBar completed={progress.completed} total={progress.total} />}
-
+      {loading && <ProgressBar completed={progress.completed} total={progress.total} totalIndicators={allValues.length} />}
       {quotaExceeded && <QuotaWarning />}
-
-      {results.length > 0 && <HashResults results={results} columns={selectedColumns} />}
+      {results.length > 0 && <ResultsTable results={results} columns={COLUMNS} />}
     </div>
   );
 };

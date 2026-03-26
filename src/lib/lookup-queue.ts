@@ -23,7 +23,6 @@ function getCache<T>(storageKey: string): Record<string, CacheEntry<T>> {
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     const now = Date.now();
-    // Prune expired entries
     const valid: Record<string, CacheEntry<T>> = {};
     for (const [k, v] of Object.entries(parsed)) {
       const entry = v as CacheEntry<T>;
@@ -68,18 +67,20 @@ function clearState(storageKey: string) {
 }
 
 export interface LookupCallbacks<T> {
-  onProgress: (completed: number, total: number, results: T[]) => void;
-  onComplete: (results: T[], quotaExceeded: boolean) => void;
+  /** Called with unique completed count, unique total, and the results mapped back to original order */
+  onProgress: (completed: number, total: number, results: T[], originalValues: string[]) => void;
+  onComplete: (results: T[], quotaExceeded: boolean, originalValues: string[]) => void;
   onError: (error: string) => void;
 }
 
 async function singleLookup(
-  type: "hash" | "ip",
+  edgeFunction: string,
+  type: string,
   value: string,
   retries = 0
 ): Promise<any> {
   try {
-    const { data, error } = await supabase.functions.invoke("lookup-hashes", {
+    const { data, error } = await supabase.functions.invoke(edgeFunction, {
       body: { type, value },
     });
     if (error) throw error;
@@ -87,7 +88,7 @@ async function singleLookup(
   } catch (e: any) {
     if (retries < MAX_RETRIES) {
       await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-      return singleLookup(type, value, retries + 1);
+      return singleLookup(edgeFunction, type, value, retries + 1);
     }
     return { input: value, error: String(e) };
   }
@@ -97,23 +98,34 @@ export function stopLookup() {
   (window as any).__lookupAborted = true;
 }
 
-export async function startLookup<T>(
-  type: "hash" | "ip",
-  values: string[],
+/**
+ * Maps unique results back to the original (possibly duplicate) input list.
+ */
+function mapResultsToOriginal<T extends { input: string }>(
+  originalValues: string[],
+  resultsMap: Record<string, T>
+): T[] {
+  return originalValues.map((v) => resultsMap[v]).filter(Boolean);
+}
+
+export async function startLookup<T extends { input: string }>(
+  type: string,
+  originalValues: string[],
   storageKey: string,
+  edgeFunction: string,
   callbacks: LookupCallbacks<T>
 ) {
   (window as any).__lookupAborted = false;
 
   const cache = getCache<T>(storageKey);
-  const unique = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
+  // Deduplicate for API calls
+  const unique = [...new Set(originalValues.map((v) => v.trim()).filter(Boolean))];
 
   // Check for saved state (resume)
   let state = loadState<T>(storageKey);
   if (state && state.pending.length > 0) {
-    // Resume - keep completed results and pending
+    // Resume
   } else {
-    // Fresh start - check cache for already resolved items
     const completed: string[] = [];
     const pending: string[] = [];
     const results: Record<string, T> = {};
@@ -130,11 +142,11 @@ export async function startLookup<T>(
   }
 
   const total = state.completed.length + state.pending.length;
-  // Report initial progress with cached results
   callbacks.onProgress(
     state.completed.length,
     total,
-    Object.values(state.results)
+    mapResultsToOriginal(originalValues, state.results),
+    originalValues
   );
 
   let quotaExceeded = false;
@@ -147,11 +159,10 @@ export async function startLookup<T>(
     for (const item of batch) {
       if ((window as any).__lookupAborted) return;
 
-      const result = await singleLookup(type, item);
+      const result = await singleLookup(edgeFunction, type, item);
 
       if (result.error === "QUOTA_EXCEEDED") {
         quotaExceeded = true;
-        // Don't remove from pending - can retry later
         break;
       }
 
@@ -164,18 +175,22 @@ export async function startLookup<T>(
       callbacks.onProgress(
         state.completed.length,
         total,
-        Object.values(state.results)
+        mapResultsToOriginal(originalValues, state.results),
+        originalValues
       );
     }
 
     if (quotaExceeded) break;
 
-    // Wait between batches if more pending
     if (state.pending.length > 0) {
       await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
     }
   }
 
   clearState(storageKey);
-  callbacks.onComplete(Object.values(state.results), quotaExceeded);
+  callbacks.onComplete(
+    mapResultsToOriginal(originalValues, state.results),
+    quotaExceeded,
+    originalValues
+  );
 }

@@ -27,69 +27,54 @@ export interface IpResult {
 
 const STORAGE_KEY = "ipLookupResults";
 
-const VT_COLUMNS: ColumnDef[] = [
-  { key: "input", label: "IP" },
-  { key: "malicious", label: "Malicious" },
-  { key: "suspicious", label: "Suspicious" },
-  {
-    key: "detection_ratio",
-    label: "Detection",
-    render: (val, row) =>
-      val ? (
-        <span className={(row.malicious ?? 0) + (row.suspicious ?? 0) > 0 ? "text-destructive" : "text-accent"}>
-          {val}
-        </span>
-      ) : "—",
-  },
-  { key: "country", label: "Country" },
-  { key: "as_owner", label: "Owner" },
-  { key: "network", label: "Network" },
-];
-
-const ABUSEIPDB_COLUMNS: ColumnDef[] = [
-  { key: "input", label: "IP" },
-  {
-    key: "abuse_confidence_score",
-    label: "Abuse Score",
-    render: (val) =>
-      val !== null ? (
-        <span className={val > 50 ? "text-destructive" : val > 0 ? "text-warning" : "text-accent"}>
-          {val}%
-        </span>
-      ) : "—",
-  },
-  { key: "total_reports", label: "Reports" },
-  { key: "country", label: "Country" },
-  { key: "isp", label: "ISP" },
-  { key: "domain", label: "Domain" },
-  { key: "last_reported_at", label: "Last Reported" },
-];
-
-function getColumnsForProvider(providerId: string): ColumnDef[] {
-  return providerId === "abuseipdb" ? ABUSEIPDB_COLUMNS : VT_COLUMNS;
+function getDetectionScore(row: IpResult, providerId: string): { display: string; severity: "bad" | "warn" | "ok" } {
+  if (providerId === "abuseipdb") {
+    const score = row.abuse_confidence_score;
+    if (score === null || score === undefined) return { display: "—", severity: "ok" };
+    return {
+      display: `${score}%`,
+      severity: score > 50 ? "bad" : score > 0 ? "warn" : "ok",
+    };
+  }
+  // VirusTotal
+  if (row.detection_ratio) {
+    const bad = (row.malicious ?? 0) + (row.suspicious ?? 0);
+    return {
+      display: row.detection_ratio,
+      severity: bad > 0 ? "bad" : "ok",
+    };
+  }
+  return { display: "—", severity: "ok" };
 }
 
-function getCSVHeadersForProvider(providerId: string) {
-  if (providerId === "abuseipdb") {
-    return [
-      { key: "input", label: "IP" },
-      { key: "abuse_confidence_score", label: "Abuse Score" },
-      { key: "total_reports", label: "Total Reports" },
-      { key: "country", label: "Country" },
-      { key: "isp", label: "ISP" },
-      { key: "domain", label: "Domain" },
-      { key: "last_reported_at", label: "Last Reported" },
-      { key: "error", label: "Error" },
-    ];
-  }
+const SEVERITY_CLASSES = { bad: "text-destructive", warn: "text-warning", ok: "text-accent" };
+
+function getColumns(providerId: string): ColumnDef[] {
   return [
     { key: "input", label: "IP" },
-    { key: "malicious", label: "Malicious" },
-    { key: "suspicious", label: "Suspicious" },
-    { key: "detection_ratio", label: "Detection Ratio" },
+    {
+      key: "detection_score",
+      label: "Detection Score",
+      render: (_val, row) => {
+        const { display, severity } = getDetectionScore(row, providerId);
+        return <span className={SEVERITY_CLASSES[severity]}>{display}</span>;
+      },
+    },
     { key: "country", label: "Country" },
-    { key: "as_owner", label: "Owner" },
-    { key: "network", label: "Network" },
+    {
+      key: "owner_isp",
+      label: "Owner / ISP",
+      render: (_val, row) => row.as_owner || row.isp || "—",
+    },
+  ];
+}
+
+function getCSVHeaders() {
+  return [
+    { key: "input", label: "IP" },
+    { key: "detection_score", label: "Detection Score" },
+    { key: "country", label: "Country" },
+    { key: "owner_isp", label: "Owner / ISP" },
     { key: "error", label: "Error" },
   ];
 }
@@ -166,7 +151,12 @@ const IpChecker = () => {
 
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
-    exportCSV(results, getCSVHeadersForProvider(provider), "ip_results.csv");
+    const mapped = results.map((r) => ({
+      ...r,
+      detection_score: getDetectionScore(r, provider).display,
+      owner_isp: r.as_owner || r.isp || "",
+    }));
+    exportCSV(mapped, getCSVHeaders(), "ip_results.csv");
   }, [results, provider]);
 
   return (
@@ -216,7 +206,7 @@ const IpChecker = () => {
 
       {loading && <ProgressBar completed={progress.completed} total={progress.total} totalIndicators={allValues.length} />}
       {quotaExceeded && <QuotaWarning />}
-      {results.length > 0 && <ResultsTable results={results} columns={getColumnsForProvider(provider)} />}
+      {results.length > 0 && <ResultsTable results={results} columns={getColumns(provider)} />}
     </div>
   );
 };

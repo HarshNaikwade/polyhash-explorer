@@ -57,8 +57,8 @@ export const CommandBar = ({
   );
 
   return (
-    <div className="glass rounded-xl overflow-hidden">
-      <div className="flex items-stretch">
+    <div className="glass rounded-xl">
+      <div className="flex items-stretch overflow-hidden rounded-xl">
         {/* + Upload button */}
         <Tooltip>
           <TooltipTrigger asChild>

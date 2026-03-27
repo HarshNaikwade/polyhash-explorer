@@ -151,7 +151,12 @@ const IpChecker = () => {
 
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
-    exportCSV(results, getCSVHeadersForProvider(provider), "ip_results.csv");
+    const mapped = results.map((r) => ({
+      ...r,
+      detection_score: getDetectionScore(r, provider).display,
+      owner_isp: r.as_owner || r.isp || "",
+    }));
+    exportCSV(mapped, getCSVHeaders(), "ip_results.csv");
   }, [results, provider]);
 
   return (

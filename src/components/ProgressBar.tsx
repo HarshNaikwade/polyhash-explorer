@@ -13,14 +13,14 @@ export const ProgressBar = ({ completed, total, totalIndicators }: ProgressBarPr
       : `Processing ${completed} / ${total}`;
 
   return (
-    <div className="space-y-1">
+    <div className="glass rounded-xl px-4 py-3 space-y-2">
       <div className="flex justify-between text-xs font-mono text-muted-foreground">
         <span>{label}</span>
         <span>{pct}%</span>
       </div>
-      <div className="w-full h-2 bg-muted rounded-full overflow-hidden">
+      <div className="w-full h-1.5 bg-muted/50 rounded-full overflow-hidden">
         <div
-          className="h-full bg-primary rounded-full transition-all duration-300 glow-primary"
+          className="h-full bg-primary rounded-full transition-all duration-300"
           style={{ width: `${pct}%` }}
         />
       </div>

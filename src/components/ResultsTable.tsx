@@ -24,26 +24,26 @@ export function friendlyError(err: string): string {
 
 export const ResultsTable = ({ results, columns }: ResultsTableProps) => {
   return (
-    <div className="border border-border rounded-md overflow-hidden">
+    <div className="glass rounded-xl overflow-hidden">
       <div className="overflow-x-auto">
         <table className="w-full text-xs font-mono">
           <thead>
-            <tr className="bg-muted">
+            <tr className="border-b border-border/30">
               {columns.map((c) => (
-                <th key={c.key} className="text-left px-3 py-2 text-muted-foreground font-semibold">
+                <th key={c.key} className="text-left px-4 py-3 text-muted-foreground font-semibold uppercase tracking-wider text-[10px]">
                   {c.label}
                 </th>
               ))}
-              <th className="text-left px-3 py-2 text-muted-foreground font-semibold">Status</th>
+              <th className="text-left px-4 py-3 text-muted-foreground font-semibold uppercase tracking-wider text-[10px]">Status</th>
             </tr>
           </thead>
           <tbody>
             {results.map((r, i) => (
-              <tr key={i} className="border-t border-border hover:bg-muted/50 transition-colors">
+              <tr key={i} className="border-t border-border/20 hover:bg-primary/[0.03] transition-colors">
                 {columns.map((c) => {
                   if (c.render) {
                     return (
-                      <td key={c.key} className="px-3 py-2 text-foreground/80 max-w-[200px] truncate">
+                      <td key={c.key} className="px-4 py-2.5 text-foreground/80 max-w-[200px] truncate">
                         {c.render(r[c.key], r)}
                       </td>
                     );
@@ -51,12 +51,12 @@ export const ResultsTable = ({ results, columns }: ResultsTableProps) => {
                   const val = r[c.key];
                   const display = val ?? (c.fallback || "—");
                   return (
-                    <td key={c.key} className="px-3 py-2 text-foreground/80 max-w-[200px] truncate">
+                    <td key={c.key} className="px-4 py-2.5 text-foreground/80 max-w-[200px] truncate">
                       {display}
                     </td>
                   );
                 })}
-                <td className="px-3 py-2">
+                <td className="px-4 py-2.5">
                   {r.error ? (
                     <span className="inline-flex items-center gap-1 text-destructive">
                       <AlertTriangle className="w-3 h-3" />

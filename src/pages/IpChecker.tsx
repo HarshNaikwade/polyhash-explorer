@@ -1,12 +1,12 @@
 import { useState, useCallback, useEffect } from "react";
-import { LookupInput } from "@/components/LookupInput";
+import { CommandBar } from "@/components/CommandBar";
 import { ResultsTable, type ColumnDef } from "@/components/ResultsTable";
-import { ProviderSelector } from "@/components/ProviderSelector";
 import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { startLookup, stopLookup } from "@/lib/lookup-queue";
 import { exportCSV } from "@/lib/csv-export";
 import { getProvider } from "@/lib/providers";
+import { Download, Play, Square } from "lucide-react";
 
 export interface IpResult {
   input: string;
@@ -17,7 +17,6 @@ export interface IpResult {
   country: string | null;
   as_owner: string | null;
   network: string | null;
-  // AbuseIPDB fields
   abuse_confidence_score: number | null;
   total_reports: number | null;
   isp: string | null;
@@ -171,14 +170,12 @@ const IpChecker = () => {
   }, [results, provider]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <ProviderSelector type="ip" selected={provider} onChange={setProvider} />
-      </div>
-
-      <LookupInput
-        label="Paste IPs (one per line, comma, or semicolon separated)"
-        placeholder={"8.8.8.8\n1.1.1.1\n185.220.101.1"}
+    <div className="space-y-5">
+      <CommandBar
+        type="ip"
+        placeholder={"Paste IPs — one per line\n8.8.8.8\n1.1.1.1\n185.220.101.1"}
+        provider={provider}
+        onProviderChange={setProvider}
         onValuesChange={setAllValues}
       />
 
@@ -186,23 +183,33 @@ const IpChecker = () => {
         <button
           onClick={loading ? handleStop : handleLookup}
           disabled={!loading && allValues.length === 0}
-          className={`flex-1 py-3 rounded-md font-mono text-sm font-semibold transition-all ${
+          className={`flex-1 py-3 rounded-xl font-mono text-sm font-semibold transition-all inline-flex items-center justify-center gap-2 ${
             loading
-              ? "bg-destructive text-destructive-foreground hover:opacity-90"
+              ? "glass !border-destructive/40 text-destructive hover:!bg-destructive/10"
               : "bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40 glow-primary"
           }`}
         >
-          {loading
-            ? `Stop (${progress.completed}/${progress.total})`
-            : `Check ${allValues.length} IP${allValues.length !== 1 ? "s" : ""}${allValues.length !== uniqueCount ? ` (${uniqueCount} unique)` : ""}`}
+          {loading ? (
+            <>
+              <Square className="w-3.5 h-3.5" />
+              Stop ({progress.completed}/{progress.total})
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5" />
+              Check {allValues.length} IP{allValues.length !== 1 ? "s" : ""}
+              {allValues.length !== uniqueCount ? ` (${uniqueCount} unique)` : ""}
+            </>
+          )}
         </button>
 
         {results.length > 0 && (
           <button
             onClick={handleExportCSV}
-            className="px-6 py-3 rounded-md font-mono text-sm font-semibold bg-accent text-accent-foreground hover:opacity-90 transition-all"
+            className="px-5 py-3 rounded-xl font-mono text-sm font-semibold glass !border-accent/30 text-accent hover:!bg-accent/10 transition-all inline-flex items-center gap-2"
           >
-            Export CSV
+            <Download className="w-3.5 h-3.5" />
+            CSV
           </button>
         )}
       </div>

@@ -206,7 +206,7 @@ const IpChecker = () => {
 
       {loading && <ProgressBar completed={progress.completed} total={progress.total} totalIndicators={allValues.length} />}
       {quotaExceeded && <QuotaWarning />}
-      {results.length > 0 && <ResultsTable results={results} columns={getColumnsForProvider(provider)} />}
+      {results.length > 0 && <ResultsTable results={results} columns={getColumns(provider)} />}
     </div>
   );
 };

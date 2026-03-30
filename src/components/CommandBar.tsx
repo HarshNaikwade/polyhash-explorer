@@ -107,9 +107,8 @@ export const CommandBar = ({
               <button
                 type="button"
                 disabled={providers.length <= 1}
-                className="flex h-full min-w-[156px] items-center gap-2 rounded-r-xl px-4 text-xs font-semibold text-foreground transition-colors hover:bg-accent/40 disabled:cursor-default disabled:hover:bg-transparent"
+                className="flex h-full min-w-[156px] items-center gap-2 rounded-r-xl px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted disabled:cursor-default disabled:hover:bg-transparent"
               >
-                <span className="text-primary">›</span>
                 <span className="truncate font-mono">{currentProvider?.name}</span>
                 {providers.length > 1 && (
                   <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />

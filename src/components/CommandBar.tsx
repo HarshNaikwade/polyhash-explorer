@@ -1,11 +1,17 @@
 import { useState, useCallback, useRef } from "react";
-import { Plus, ChevronDown, Upload } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { getProvidersForType, type LookupType } from "@/lib/providers";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 
 interface CommandBarProps {
   type: LookupType;
@@ -25,7 +31,6 @@ export const CommandBar = ({
   const [text, setText] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const dropdownRef = useRef<HTMLDivElement>(null);
 
   const providers = getProvidersForType(type);
   const currentProvider = providers.find((p) => p.id === provider) ?? providers[0];
@@ -57,27 +62,29 @@ export const CommandBar = ({
   );
 
   return (
-    <div className="glass rounded-xl relative">
+    <div className="glass relative rounded-xl">
       <div className="flex items-stretch rounded-xl">
-        {/* + Upload button */}
         <Tooltip>
           <TooltipTrigger asChild>
             <button
               type="button"
+              aria-label="Upload txt or csv file"
               onClick={() => fileRef.current?.click()}
-              className="flex items-center justify-center w-12 border-r border-border/30 text-muted-foreground hover:text-primary hover:bg-primary/5 transition-colors shrink-0 rounded-l-xl"
+              className="flex w-12 shrink-0 items-center justify-center rounded-l-xl border-r border-border/30 text-muted-foreground transition-colors hover:bg-primary/5 hover:text-primary"
             >
-              <Plus className="w-4.5 h-4.5" />
+              <Plus className="h-4.5 w-4.5" />
             </button>
           </TooltipTrigger>
           <TooltipContent
             side="top"
-            sideOffset={8}
-            className="font-mono text-xs bg-popover text-popover-foreground border border-border shadow-lg"
+            align="start"
+            sideOffset={12}
+            className="rounded-lg border border-border/80 bg-foreground px-3 py-2 font-mono text-xs text-background shadow-2xl"
           >
             Upload txt/csv file
           </TooltipContent>
         </Tooltip>
+
         <input
           ref={fileRef}
           type="file"
@@ -86,52 +93,57 @@ export const CommandBar = ({
           className="hidden"
         />
 
-        {/* Textarea */}
         <textarea
           value={text}
           onChange={(e) => parse(e.target.value)}
           placeholder={placeholder}
           rows={4}
-          className="flex-1 bg-transparent px-4 py-3 font-mono text-sm text-foreground placeholder:text-muted-foreground/30 focus:outline-none resize-none min-h-[100px]"
+          className="min-h-[100px] flex-1 resize-none bg-transparent px-4 py-3 font-mono text-sm text-foreground placeholder:text-muted-foreground/30 focus:outline-none"
         />
 
-        {/* Provider selector */}
-        <div className="relative shrink-0 border-l border-border/30" ref={dropdownRef}>
-          <button
-            type="button"
-            onClick={() => setDropdownOpen(!dropdownOpen)}
-            className="h-full px-4 flex items-center gap-2 text-xs font-mono font-semibold text-muted-foreground hover:text-foreground transition-colors rounded-r-xl"
-          >
-            <span className="text-primary">›</span>
-            {currentProvider?.name}
-            {providers.length > 1 && (
-              <ChevronDown className={`w-3 h-3 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
-            )}
-          </button>
+        <div className="shrink-0 border-l border-border/30">
+          <DropdownMenu modal={false} open={providers.length > 1 ? dropdownOpen : false} onOpenChange={setDropdownOpen}>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                disabled={providers.length <= 1}
+                className="flex h-full min-w-[156px] items-center gap-2 rounded-r-xl px-4 text-xs font-semibold text-foreground transition-colors hover:bg-accent/40 disabled:cursor-default disabled:hover:bg-transparent"
+              >
+                <span className="text-primary">›</span>
+                <span className="truncate font-mono">{currentProvider?.name}</span>
+                {providers.length > 1 && (
+                  <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${dropdownOpen ? "rotate-180" : ""}`} />
+                )}
+              </button>
+            </DropdownMenuTrigger>
 
-          {dropdownOpen && providers.length > 1 && (
-            <>
-              <div className="fixed inset-0 z-[998]" onClick={() => setDropdownOpen(false)} />
-              <div className="absolute right-0 top-full mt-1 z-[999] min-w-[160px] rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
+            {providers.length > 1 && (
+              <DropdownMenuContent
+                align="end"
+                side="bottom"
+                sideOffset={10}
+                collisionPadding={12}
+                className="z-[1000] min-w-[196px] rounded-xl border border-border bg-background p-1 shadow-2xl"
+              >
                 {providers.map((p) => (
-                  <button
+                  <DropdownMenuItem
                     key={p.id}
-                    onClick={() => {
-                      onProviderChange(p.id);
-                      setDropdownOpen(false);
-                    }}
-                    className={`w-full text-left px-4 py-2.5 text-xs font-mono transition-colors first:rounded-t-lg last:rounded-b-lg ${
+                    onSelect={() => onProviderChange(p.id)}
+                    className={`rounded-lg px-3 py-3 font-mono text-xs ${
                       p.id === provider
-                        ? "text-primary bg-primary/10"
-                        : "text-muted-foreground hover:text-foreground hover:bg-accent"
+                        ? "bg-primary/12 text-foreground"
+                        : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    {p.name}
-                  </button>
+                    <span className="flex w-full items-center justify-between gap-3">
+                      <span>{p.name}</span>
+                      {p.id === provider && <span className="text-primary">●</span>}
+                    </span>
+                  </DropdownMenuItem>
                 ))}
-              </div>
-            </>
-          )}
+              </DropdownMenuContent>
+            )}
+          </DropdownMenu>
         </div>
       </div>
     </div>

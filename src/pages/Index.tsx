@@ -13,49 +13,58 @@ const navItems = [
   { to: "/ip-checker", icon: Globe, label: "IP" },
   { to: "/url-checker", icon: Link, label: "URL" },
   { to: "/domain-checker", icon: Server, label: "Domain" },
-];
+] as const;
 
 const Index = () => {
   return (
     <div className="min-h-screen bg-background bg-mesh">
-      <div className="container max-w-5xl py-12 px-4">
+      <div className="mx-auto max-w-5xl px-4 sm:px-6 py-8 sm:py-12">
         {/* Header */}
-        <div className="mb-10 text-center">
-          <div className="inline-flex items-center gap-3 mb-3">
-            <Shield className="w-7 h-7 text-primary" />
-            <h1 className="text-3xl font-bold font-display tracking-tight text-foreground glow-text">
+        <header className="mb-8 sm:mb-10 text-center">
+          <div className="inline-flex items-center gap-3 mb-2">
+            <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-primary" aria-hidden />
+            <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground glow-text">
               SOC Tool
             </h1>
           </div>
           <p className="text-muted-foreground font-mono text-xs tracking-wide">
             Threat intelligence lookups · export as CSV
           </p>
-        </div>
+        </header>
 
         {/* Navigation */}
-        <div className="flex gap-1.5 mb-8 justify-center flex-wrap">
+        <nav className="flex gap-1.5 mb-6 sm:mb-8 justify-center flex-wrap" aria-label="Lookup type">
           {navItems.map(({ to, icon: Icon, label }) => (
             <NavLink
               key={to}
               to={to}
-              className="px-5 py-2 rounded-lg font-mono text-xs font-medium text-muted-foreground hover:text-foreground transition-all inline-flex items-center gap-2 glass-subtle"
+              className="px-4 sm:px-5 py-2 rounded-lg font-mono text-xs font-medium text-muted-foreground hover:text-foreground transition-all inline-flex items-center gap-2 glass-subtle"
               activeClassName="!bg-primary/10 !border-primary/30 text-primary glow-primary"
             >
-              <Icon className="w-3.5 h-3.5" />
+              <Icon className="w-3.5 h-3.5" aria-hidden />
               {label}
             </NavLink>
           ))}
-        </div>
+        </nav>
 
-        <Suspense fallback={<div className="text-center text-muted-foreground font-mono text-xs py-12">Loading…</div>}>
-          <Routes>
-            <Route path="hash-checker" element={<HashChecker />} />
-            <Route path="ip-checker" element={<IpChecker />} />
-            <Route path="url-checker" element={<UrlChecker />} />
-            <Route path="domain-checker" element={<DomainChecker />} />
-            <Route path="" element={<Navigate to="hash-checker" replace />} />
-          </Routes>
-        </Suspense>
+        {/* Content */}
+        <main>
+          <Suspense
+            fallback={
+              <div className="text-center text-muted-foreground font-mono text-xs py-12" role="status">
+                Loading…
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="hash-checker" element={<HashChecker />} />
+              <Route path="ip-checker" element={<IpChecker />} />
+              <Route path="url-checker" element={<UrlChecker />} />
+              <Route path="domain-checker" element={<DomainChecker />} />
+              <Route path="" element={<Navigate to="hash-checker" replace />} />
+            </Routes>
+          </Suspense>
+        </main>
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -7,28 +8,62 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
+function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
+    headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
 }
 
-function extractRateLimitHeaders(res: Response): Record<string, string> {
-  const headers: Record<string, string> = {};
-  const limit = res.headers.get("x-api-message") || res.headers.get("X-RateLimit-Limit");
-  const remaining = res.headers.get("X-RateLimit-Remaining");
-  const reset = res.headers.get("X-RateLimit-Reset");
-  // VT uses x-api-message for daily quota info; also check standard headers
-  const dailyLimit = res.headers.get("x-api-message");
-  
-  // VirusTotal specific headers
-  const vtDailyLimit = res.headers.get("X-Api-Message");
-  
-  if (limit) headers["X-RateLimit-Limit"] = limit;
-  if (remaining) headers["X-RateLimit-Remaining"] = remaining;
-  if (reset) headers["X-RateLimit-Reset"] = reset;
-  return headers;
+function getSupabaseAdmin() {
+  return createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+  );
+}
+
+async function updateQuota(providerId: string, headers: Headers) {
+  const limit = headers.get("X-RateLimit-Limit");
+  const remaining = headers.get("X-RateLimit-Remaining");
+  const reset = headers.get("X-RateLimit-Reset");
+
+  if (!remaining && !limit) return;
+
+  const db = getSupabaseAdmin();
+  const updates: Record<string, any> = { updated_at: new Date().toISOString() };
+  if (limit) updates.rate_limit = parseInt(limit, 10);
+  if (remaining) updates.remaining = parseInt(remaining, 10);
+  if (reset) updates.reset_epoch = parseInt(reset, 10);
+
+  await db.from("api_quotas").update(updates).eq("provider_id", providerId);
+}
+
+async function decrementQuota(providerId: string) {
+  const db = getSupabaseAdmin();
+  const { data } = await db
+    .from("api_quotas")
+    .select("remaining, reset_epoch")
+    .eq("provider_id", providerId)
+    .single();
+
+  if (!data) return;
+
+  // If reset time has passed, reset to defaults
+  const now = Math.floor(Date.now() / 1000);
+  if (data.reset_epoch > 0 && data.reset_epoch < now) {
+    const defaults: Record<string, number> = { virustotal: 500, abuseipdb: 1000 };
+    await db.from("api_quotas").update({
+      remaining: defaults[providerId] ?? 0,
+      reset_epoch: 0,
+      updated_at: new Date().toISOString(),
+    }).eq("provider_id", providerId);
+    return;
+  }
+
+  await db.from("api_quotas").update({
+    remaining: Math.max(0, data.remaining - 1),
+    updated_at: new Date().toISOString(),
+  }).eq("provider_id", providerId);
 }
 
 function getStats(attrs: any) {
@@ -69,7 +104,6 @@ serve(async (req) => {
     const trimmed = value.trim();
     const lookupType = type ?? "hash";
 
-    // Build URL based on type
     let url: string;
     const method = "GET";
     let body: string | undefined;
@@ -79,7 +113,6 @@ serve(async (req) => {
         url = `https://www.virustotal.com/api/v3/ip_addresses/${trimmed}`;
         break;
       case "url": {
-        // URL lookup requires POST to get scan ID, then GET for results
         const scanRes = await fetch("https://www.virustotal.com/api/v3/urls", {
           method: "POST",
           headers: {
@@ -89,23 +122,27 @@ serve(async (req) => {
           body: `url=${encodeURIComponent(trimmed)}`,
         });
 
-        const scanRateHeaders = extractRateLimitHeaders(scanRes);
+        // Update quota from headers
+        if (scanRes.headers.get("X-RateLimit-Remaining")) {
+          await updateQuota("virustotal", scanRes.headers);
+        } else {
+          await decrementQuota("virustotal");
+        }
 
         if (scanRes.status === 429) {
-          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, scanRateHeaders);
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
         }
         if (!scanRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } }, 200, scanRateHeaders);
+          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
         }
 
         const scanData = await scanRes.json();
         const analysisId = scanData.data?.id;
 
         if (!analysisId) {
-          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } }, 200, scanRateHeaders);
+          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } });
         }
 
-        // Wait briefly then fetch analysis
         await new Promise((r) => setTimeout(r, 3000));
 
         const analysisRes = await fetch(
@@ -113,13 +150,17 @@ serve(async (req) => {
           { headers: { "x-apikey": apiKey } }
         );
 
-        const analysisRateHeaders = extractRateLimitHeaders(analysisRes);
+        if (analysisRes.headers.get("X-RateLimit-Remaining")) {
+          await updateQuota("virustotal", analysisRes.headers);
+        } else {
+          await decrementQuota("virustotal");
+        }
 
         if (analysisRes.status === 429) {
-          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, analysisRateHeaders);
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
         }
         if (!analysisRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } }, 200, analysisRateHeaders);
+          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } });
         }
 
         const analysisData = await analysisRes.json();
@@ -142,12 +183,12 @@ serve(async (req) => {
             reputation: null,
             error: null,
           },
-        }, 200, analysisRateHeaders);
+        });
       }
       case "domain":
         url = `https://www.virustotal.com/api/v3/domains/${trimmed}`;
         break;
-      default: // hash
+      default:
         url = `https://www.virustotal.com/api/v3/files/${trimmed}`;
         break;
     }
@@ -158,27 +199,27 @@ serve(async (req) => {
       ...(body ? { body } : {}),
     });
 
-    const rateHeaders = extractRateLimitHeaders(res);
+    // Update quota from response headers
+    if (res.headers.get("X-RateLimit-Remaining")) {
+      await updateQuota("virustotal", res.headers);
+    } else {
+      await decrementQuota("virustotal");
+    }
 
     if (res.status === 429) {
-      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, rateHeaders);
+      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
     }
 
-    const typeLabels: Record<string, string> = {
-      ip: "IP",
-      hash: "Hash",
-      domain: "Domain",
-      url: "URL",
-    };
+    const typeLabels: Record<string, string> = { ip: "IP", hash: "Hash", domain: "Domain", url: "URL" };
 
     if (res.status === 404) {
-      return jsonResponse({ result: { input: trimmed, error: `${typeLabels[lookupType] ?? "Item"} not found in VirusTotal` } }, 200, rateHeaders);
+      return jsonResponse({ result: { input: trimmed, error: `${typeLabels[lookupType] ?? "Item"} not found in VirusTotal` } });
     }
     if (res.status === 400) {
-      return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } }, 200, rateHeaders);
+      return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } });
     }
     if (!res.ok) {
-      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } }, 200, rateHeaders);
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
     }
 
     const data = await res.json();
@@ -188,35 +229,25 @@ serve(async (req) => {
     if (lookupType === "ip") {
       return jsonResponse({
         result: {
-          input: trimmed,
-          malicious: mal,
-          suspicious: sus,
-          total_engines: totalEngines,
-          detection_ratio: detectionRatio,
-          country: attrs?.country ?? null,
-          as_owner: attrs?.as_owner ?? null,
-          network: attrs?.network ?? null,
-          error: null,
+          input: trimmed, malicious: mal, suspicious: sus,
+          total_engines: totalEngines, detection_ratio: detectionRatio,
+          country: attrs?.country ?? null, as_owner: attrs?.as_owner ?? null,
+          network: attrs?.network ?? null, error: null,
         },
-      }, 200, rateHeaders);
+      });
     }
 
     if (lookupType === "domain") {
       return jsonResponse({
         result: {
-          input: trimmed,
-          malicious: mal,
-          suspicious: sus,
-          total_engines: totalEngines,
-          detection_ratio: detectionRatio,
+          input: trimmed, malicious: mal, suspicious: sus,
+          total_engines: totalEngines, detection_ratio: detectionRatio,
           categories: flattenCategories(attrs?.categories),
-          reputation: attrs?.reputation ?? null,
-          error: null,
+          reputation: attrs?.reputation ?? null, error: null,
         },
-      }, 200, rateHeaders);
+      });
     }
 
-    // Hash lookup
     const fileName =
       attrs?.meaningful_name ??
       (Array.isArray(attrs?.names) && attrs.names.length > 0 ? attrs.names[0] : null) ??
@@ -224,18 +255,12 @@ serve(async (req) => {
 
     return jsonResponse({
       result: {
-        input: trimmed,
-        md5: attrs?.md5 ?? null,
-        sha1: attrs?.sha1 ?? null,
-        sha256: attrs?.sha256 ?? null,
-        file_name: fileName,
-        malicious: mal,
-        suspicious: sus,
-        total_engines: totalEngines,
-        detection_ratio: detectionRatio,
-        error: null,
+        input: trimmed, md5: attrs?.md5 ?? null, sha1: attrs?.sha1 ?? null,
+        sha256: attrs?.sha256 ?? null, file_name: fileName,
+        malicious: mal, suspicious: sus, total_engines: totalEngines,
+        detection_ratio: detectionRatio, error: null,
       },
-    }, 200, rateHeaders);
+    });
   } catch (e) {
     return jsonResponse({ error: String(e) }, 500);
   }

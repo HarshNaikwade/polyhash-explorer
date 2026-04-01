@@ -1,6 +1,7 @@
 import { useState, useCallback, useRef } from "react";
 import { ChevronDown, Plus } from "lucide-react";
 import { getProvidersForType, type LookupType } from "@/lib/providers";
+import { useQuota } from "@/hooks/use-quota";
 import {
   Tooltip,
   TooltipContent,

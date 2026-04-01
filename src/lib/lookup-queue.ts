@@ -1,7 +1,4 @@
-import { updateQuotaFromHeaders, decrementQuota } from "@/lib/quota-store";
-
-const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
-const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+import { supabase } from "@/integrations/supabase/client";
 
 const VT_BATCH_SIZE = 4;
 const VT_BATCH_DELAY_MS = 60_000;
@@ -11,12 +8,6 @@ const MAX_RETRIES = 3;
 /** Only VirusTotal needs rate limiting */
 const RATE_LIMITED_FUNCTIONS = new Set(["lookup-hashes"]);
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
-
-/** Map edge function names to provider IDs for quota tracking */
-const FUNCTION_TO_PROVIDER: Record<string, string> = {
-  "lookup-hashes": "virustotal",
-  "lookup-abuseipdb": "abuseipdb",
-};
 
 interface CacheEntry<T> {
   timestamp: number;
@@ -79,7 +70,6 @@ function clearState(storageKey: string) {
 }
 
 export interface LookupCallbacks<T> {
-  /** Called with unique completed count, unique total, and the results mapped back to original order */
   onProgress: (completed: number, total: number, results: T[], originalValues: string[]) => void;
   onComplete: (results: T[], quotaExceeded: boolean, originalValues: string[]) => void;
   onError: (error: string) => void;
@@ -91,40 +81,11 @@ async function singleLookup(
   value: string,
   retries = 0
 ): Promise<any> {
-  const providerId = FUNCTION_TO_PROVIDER[edgeFunction];
-
   try {
-    const url = `${SUPABASE_URL}/functions/v1/${edgeFunction}`;
-    const res = await fetch(url, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
-        "apikey": SUPABASE_ANON_KEY,
-      },
-      body: JSON.stringify({ type, value }),
+    const { data, error } = await supabase.functions.invoke(edgeFunction, {
+      body: { type, value },
     });
-
-    // Extract rate-limit headers and update quota store
-    if (providerId) {
-      const rateHeaders: Record<string, string> = {};
-      for (const header of ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]) {
-        const val = res.headers.get(header);
-        if (val) rateHeaders[header] = val;
-      }
-      if (Object.keys(rateHeaders).length > 0) {
-        updateQuotaFromHeaders(providerId, rateHeaders);
-      } else {
-        // No headers from API — just decrement optimistically
-        decrementQuota(providerId);
-      }
-    }
-
-    if (!res.ok) {
-      throw new Error(`Edge function error (${res.status})`);
-    }
-
-    const data = await res.json();
+    if (error) throw error;
     return data.result;
   } catch (e: any) {
     if (retries < MAX_RETRIES) {
@@ -139,9 +100,6 @@ export function stopLookup() {
   (window as any).__lookupAborted = true;
 }
 
-/**
- * Maps unique results back to the original (possibly duplicate) input list.
- */
 function mapResultsToOriginal<T extends { input: string }>(
   originalValues: string[],
   resultsMap: Record<string, T>
@@ -159,10 +117,8 @@ export async function startLookup<T extends { input: string }>(
   (window as any).__lookupAborted = false;
 
   const cache = getCache<T>(storageKey);
-  // Deduplicate for API calls
   const unique = [...new Set(originalValues.map((v) => v.trim()).filter(Boolean))];
 
-  // Check for saved state (resume)
   let state = loadState<T>(storageKey);
   if (state && state.pending.length > 0) {
     // Resume
@@ -184,14 +140,11 @@ export async function startLookup<T extends { input: string }>(
 
   const total = state.completed.length + state.pending.length;
   callbacks.onProgress(
-    state.completed.length,
-    total,
-    mapResultsToOriginal(originalValues, state.results),
-    originalValues
+    state.completed.length, total,
+    mapResultsToOriginal(originalValues, state.results), originalValues
   );
 
   let quotaExceeded = false;
-
   const isRateLimited = RATE_LIMITED_FUNCTIONS.has(edgeFunction);
   const batchSize = isRateLimited ? VT_BATCH_SIZE : state.pending.length;
 
@@ -217,10 +170,8 @@ export async function startLookup<T extends { input: string }>(
       saveState(storageKey, state);
 
       callbacks.onProgress(
-        state.completed.length,
-        total,
-        mapResultsToOriginal(originalValues, state.results),
-        originalValues
+        state.completed.length, total,
+        mapResultsToOriginal(originalValues, state.results), originalValues
       );
     }
 
@@ -233,8 +184,6 @@ export async function startLookup<T extends { input: string }>(
 
   clearState(storageKey);
   callbacks.onComplete(
-    mapResultsToOriginal(originalValues, state.results),
-    quotaExceeded,
-    originalValues
+    mapResultsToOriginal(originalValues, state.results), quotaExceeded, originalValues
   );
 }

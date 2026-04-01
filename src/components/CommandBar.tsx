@@ -38,7 +38,7 @@ export const CommandBar = ({
   const providers = getProvidersForType(type);
   const currentProvider = providers.find((p) => p.id === provider) ?? providers[0];
   const hasMultipleProviders = providers.length > 1;
-  const quota = useQuota(provider);
+  const { limit, remaining, resetEpoch, resetTimeFormatted } = useQuota(provider);
 
   const parse = useCallback(
     (value: string) => {
@@ -174,13 +174,13 @@ export const CommandBar = ({
           {/* Quota display */}
           <div className="border-t border-border/30 px-3 py-2 text-center">
             <p className="font-mono text-[10px] text-muted-foreground leading-tight">
-              <span className={quota.remaining <= 10 ? "text-destructive font-semibold" : ""}>
-                {quota.remaining}
+              <span className={remaining <= 10 ? "text-destructive font-semibold" : ""}>
+                {remaining}
               </span>
-              <span className="text-muted-foreground/60"> / {quota.limit}</span>
+              <span className="text-muted-foreground/60"> / {limit}</span>
             </p>
             <p className="font-mono text-[9px] text-muted-foreground/50 mt-0.5 leading-tight">
-              {quota.resetEpoch > 0 ? quota.resetTimeFormatted : "Daily quota"}
+              {resetEpoch > 0 ? resetTimeFormatted : "Daily quota"}
             </p>
           </div>
         </div>

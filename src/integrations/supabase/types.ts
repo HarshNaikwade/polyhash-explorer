@@ -14,7 +14,30 @@ export type Database = {
   }
   public: {
     Tables: {
-      [_ in never]: never
+      api_quotas: {
+        Row: {
+          provider_id: string
+          rate_limit: number
+          remaining: number
+          reset_epoch: number
+          updated_at: string
+        }
+        Insert: {
+          provider_id: string
+          rate_limit?: number
+          remaining?: number
+          reset_epoch?: number
+          updated_at?: string
+        }
+        Update: {
+          provider_id?: string
+          rate_limit?: number
+          remaining?: number
+          reset_epoch?: number
+          updated_at?: string
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never

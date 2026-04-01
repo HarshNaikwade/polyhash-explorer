@@ -1,9 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
 
-const BATCH_SIZE = 4;
-const BATCH_DELAY_MS = 60_000;
+const VT_BATCH_SIZE = 4;
+const VT_BATCH_DELAY_MS = 60_000;
 const RETRY_DELAY_MS = 10_000;
 const MAX_RETRIES = 3;
+
+/** Only VirusTotal needs rate limiting */
+const RATE_LIMITED_FUNCTIONS = new Set(["lookup-hashes"]);
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 interface CacheEntry<T> {
@@ -151,10 +154,13 @@ export async function startLookup<T extends { input: string }>(
 
   let quotaExceeded = false;
 
+  const isRateLimited = RATE_LIMITED_FUNCTIONS.has(edgeFunction);
+  const batchSize = isRateLimited ? VT_BATCH_SIZE : state.pending.length;
+
   while (state.pending.length > 0) {
     if ((window as any).__lookupAborted) return;
 
-    const batch = state.pending.slice(0, BATCH_SIZE);
+    const batch = state.pending.slice(0, batchSize);
 
     for (const item of batch) {
       if ((window as any).__lookupAborted) return;
@@ -182,8 +188,8 @@ export async function startLookup<T extends { input: string }>(
 
     if (quotaExceeded) break;
 
-    if (state.pending.length > 0) {
-      await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+    if (state.pending.length > 0 && isRateLimited) {
+      await new Promise((r) => setTimeout(r, VT_BATCH_DELAY_MS));
     }
   }
 

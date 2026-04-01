@@ -154,10 +154,13 @@ export async function startLookup<T extends { input: string }>(
 
   let quotaExceeded = false;
 
+  const isRateLimited = RATE_LIMITED_FUNCTIONS.has(edgeFunction);
+  const batchSize = isRateLimited ? VT_BATCH_SIZE : state.pending.length;
+
   while (state.pending.length > 0) {
     if ((window as any).__lookupAborted) return;
 
-    const batch = state.pending.slice(0, BATCH_SIZE);
+    const batch = state.pending.slice(0, batchSize);
 
     for (const item of batch) {
       if ((window as any).__lookupAborted) return;
@@ -185,8 +188,8 @@ export async function startLookup<T extends { input: string }>(
 
     if (quotaExceeded) break;
 
-    if (state.pending.length > 0) {
-      await new Promise((r) => setTimeout(r, BATCH_DELAY_MS));
+    if (state.pending.length > 0 && isRateLimited) {
+      await new Promise((r) => setTimeout(r, VT_BATCH_DELAY_MS));
     }
   }
 

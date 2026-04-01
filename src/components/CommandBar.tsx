@@ -38,6 +38,7 @@ export const CommandBar = ({
   const providers = getProvidersForType(type);
   const currentProvider = providers.find((p) => p.id === provider) ?? providers[0];
   const hasMultipleProviders = providers.length > 1;
+  const quota = useQuota(provider);
 
   const parse = useCallback(
     (value: string) => {

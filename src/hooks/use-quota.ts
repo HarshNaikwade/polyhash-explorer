@@ -1,33 +1,40 @@
-import { useState, useEffect } from "react";
-import { getQuota, formatResetTime, type QuotaInfo } from "@/lib/quota-store";
+import { useState, useEffect, useCallback } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { formatResetTime, DEFAULT_QUOTAS, type QuotaInfo } from "@/lib/quota-store";
 
 /**
- * Hook that polls quota info for a given provider from localStorage.
- * Updates every 10 seconds to keep the reset countdown fresh.
+ * Hook that fetches quota info from the server for a given provider.
+ * Polls every 30 seconds and after each lookup completes.
  */
 export function useQuota(providerId: string) {
-  const [quota, setQuota] = useState<QuotaInfo>(() => getQuota(providerId));
+  const [quota, setQuota] = useState<QuotaInfo>(() => DEFAULT_QUOTAS[providerId] ?? DEFAULT_QUOTAS.virustotal);
 
-  useEffect(() => {
-    // Re-read immediately on provider change
-    setQuota(getQuota(providerId));
+  const fetchQuota = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.functions.invoke("get-quota", {
+        body: null,
+        method: "GET",
+      });
+      if (error || !data?.quotas) return;
 
-    const interval = setInterval(() => {
-      setQuota(getQuota(providerId));
-    }, 10_000);
-
-    // Also listen for storage events (same-tab updates)
-    const onStorage = () => setQuota(getQuota(providerId));
-    window.addEventListener("storage", onStorage);
-
-    return () => {
-      clearInterval(interval);
-      window.removeEventListener("storage", onStorage);
-    };
+      const match = (data.quotas as QuotaInfo[]).find((q) => q.provider_id === providerId);
+      if (match) setQuota(match);
+    } catch {
+      // Silently fail — keep showing last known or default
+    }
   }, [providerId]);
 
+  useEffect(() => {
+    fetchQuota();
+    const interval = setInterval(fetchQuota, 30_000);
+    return () => clearInterval(interval);
+  }, [fetchQuota]);
+
   return {
-    ...quota,
-    resetTimeFormatted: formatResetTime(quota.resetEpoch),
+    limit: quota.rate_limit,
+    remaining: quota.remaining,
+    resetEpoch: quota.reset_epoch,
+    resetTimeFormatted: formatResetTime(quota.reset_epoch),
+    refetch: fetchQuota,
   };
 }

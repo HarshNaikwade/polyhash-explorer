@@ -1,9 +1,12 @@
 import { supabase } from "@/integrations/supabase/client";
 
-const BATCH_SIZE = 4;
-const BATCH_DELAY_MS = 60_000;
+const VT_BATCH_SIZE = 4;
+const VT_BATCH_DELAY_MS = 60_000;
 const RETRY_DELAY_MS = 10_000;
 const MAX_RETRIES = 3;
+
+/** Only VirusTotal needs rate limiting */
+const RATE_LIMITED_FUNCTIONS = new Set(["lookup-hashes"]);
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
 interface CacheEntry<T> {

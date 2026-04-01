@@ -7,11 +7,28 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
   });
+}
+
+function extractRateLimitHeaders(res: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const limit = res.headers.get("x-api-message") || res.headers.get("X-RateLimit-Limit");
+  const remaining = res.headers.get("X-RateLimit-Remaining");
+  const reset = res.headers.get("X-RateLimit-Reset");
+  // VT uses x-api-message for daily quota info; also check standard headers
+  const dailyLimit = res.headers.get("x-api-message");
+  
+  // VirusTotal specific headers
+  const vtDailyLimit = res.headers.get("X-Api-Message");
+  
+  if (limit) headers["X-RateLimit-Limit"] = limit;
+  if (remaining) headers["X-RateLimit-Remaining"] = remaining;
+  if (reset) headers["X-RateLimit-Reset"] = reset;
+  return headers;
 }
 
 function getStats(attrs: any) {
@@ -54,7 +71,7 @@ serve(async (req) => {
 
     // Build URL based on type
     let url: string;
-    let method = "GET";
+    const method = "GET";
     let body: string | undefined;
 
     switch (lookupType) {
@@ -72,18 +89,20 @@ serve(async (req) => {
           body: `url=${encodeURIComponent(trimmed)}`,
         });
 
+        const scanRateHeaders = extractRateLimitHeaders(scanRes);
+
         if (scanRes.status === 429) {
-          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, scanRateHeaders);
         }
         if (!scanRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
+          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } }, 200, scanRateHeaders);
         }
 
         const scanData = await scanRes.json();
         const analysisId = scanData.data?.id;
 
         if (!analysisId) {
-          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } });
+          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } }, 200, scanRateHeaders);
         }
 
         // Wait briefly then fetch analysis
@@ -94,11 +113,13 @@ serve(async (req) => {
           { headers: { "x-apikey": apiKey } }
         );
 
+        const analysisRateHeaders = extractRateLimitHeaders(analysisRes);
+
         if (analysisRes.status === 429) {
-          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, analysisRateHeaders);
         }
         if (!analysisRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } });
+          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } }, 200, analysisRateHeaders);
         }
 
         const analysisData = await analysisRes.json();
@@ -121,7 +142,7 @@ serve(async (req) => {
             reputation: null,
             error: null,
           },
-        });
+        }, 200, analysisRateHeaders);
       }
       case "domain":
         url = `https://www.virustotal.com/api/v3/domains/${trimmed}`;
@@ -137,8 +158,10 @@ serve(async (req) => {
       ...(body ? { body } : {}),
     });
 
+    const rateHeaders = extractRateLimitHeaders(res);
+
     if (res.status === 429) {
-      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, rateHeaders);
     }
 
     const typeLabels: Record<string, string> = {
@@ -149,13 +172,13 @@ serve(async (req) => {
     };
 
     if (res.status === 404) {
-      return jsonResponse({ result: { input: trimmed, error: `${typeLabels[lookupType] ?? "Item"} not found in VirusTotal` } });
+      return jsonResponse({ result: { input: trimmed, error: `${typeLabels[lookupType] ?? "Item"} not found in VirusTotal` } }, 200, rateHeaders);
     }
     if (res.status === 400) {
-      return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } });
+      return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } }, 200, rateHeaders);
     }
     if (!res.ok) {
-      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } }, 200, rateHeaders);
     }
 
     const data = await res.json();
@@ -175,7 +198,7 @@ serve(async (req) => {
           network: attrs?.network ?? null,
           error: null,
         },
-      });
+      }, 200, rateHeaders);
     }
 
     if (lookupType === "domain") {
@@ -190,7 +213,7 @@ serve(async (req) => {
           reputation: attrs?.reputation ?? null,
           error: null,
         },
-      });
+      }, 200, rateHeaders);
     }
 
     // Hash lookup
@@ -212,7 +235,7 @@ serve(async (req) => {
         detection_ratio: detectionRatio,
         error: null,
       },
-    });
+    }, 200, rateHeaders);
   } catch (e) {
     return jsonResponse({ error: String(e) }, 500);
   }

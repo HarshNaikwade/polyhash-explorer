@@ -7,11 +7,23 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-function jsonResponse(body: unknown, status = 200) {
+function jsonResponse(body: unknown, status = 200, extraHeaders: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: { ...corsHeaders, "Content-Type": "application/json", ...extraHeaders },
   });
+}
+
+function extractRateLimitHeaders(res: Response): Record<string, string> {
+  const headers: Record<string, string> = {};
+  const remaining = res.headers.get("X-RateLimit-Remaining");
+  const limit = res.headers.get("X-RateLimit-Limit");
+  const reset = res.headers.get("X-RateLimit-Reset");
+  // AbuseIPDB also uses Retry-After
+  if (limit) headers["X-RateLimit-Limit"] = limit;
+  if (remaining) headers["X-RateLimit-Remaining"] = remaining;
+  if (reset) headers["X-RateLimit-Reset"] = reset;
+  return headers;
 }
 
 serve(async (req) => {
@@ -42,14 +54,16 @@ serve(async (req) => {
       },
     });
 
+    const rateHeaders = extractRateLimitHeaders(res);
+
     if (res.status === 429) {
-      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } }, 200, rateHeaders);
     }
     if (res.status === 422) {
-      return jsonResponse({ result: { input: trimmed, error: "Not a valid IP address" } });
+      return jsonResponse({ result: { input: trimmed, error: "Not a valid IP address" } }, 200, rateHeaders);
     }
     if (!res.ok) {
-      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } }, 200, rateHeaders);
     }
 
     const data = await res.json();
@@ -66,7 +80,7 @@ serve(async (req) => {
         last_reported_at: d?.lastReportedAt ?? null,
         error: null,
       },
-    });
+    }, 200, rateHeaders);
   } catch (e) {
     return jsonResponse({ error: String(e) }, 500);
   }

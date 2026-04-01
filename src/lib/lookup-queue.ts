@@ -1,4 +1,7 @@
-import { supabase } from "@/integrations/supabase/client";
+import { updateQuotaFromHeaders, decrementQuota } from "@/lib/quota-store";
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL;
+const SUPABASE_ANON_KEY = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 
 const VT_BATCH_SIZE = 4;
 const VT_BATCH_DELAY_MS = 60_000;
@@ -8,6 +11,12 @@ const MAX_RETRIES = 3;
 /** Only VirusTotal needs rate limiting */
 const RATE_LIMITED_FUNCTIONS = new Set(["lookup-hashes"]);
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+
+/** Map edge function names to provider IDs for quota tracking */
+const FUNCTION_TO_PROVIDER: Record<string, string> = {
+  "lookup-hashes": "virustotal",
+  "lookup-abuseipdb": "abuseipdb",
+};
 
 interface CacheEntry<T> {
   timestamp: number;
@@ -82,11 +91,40 @@ async function singleLookup(
   value: string,
   retries = 0
 ): Promise<any> {
+  const providerId = FUNCTION_TO_PROVIDER[edgeFunction];
+
   try {
-    const { data, error } = await supabase.functions.invoke(edgeFunction, {
-      body: { type, value },
+    const url = `${SUPABASE_URL}/functions/v1/${edgeFunction}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${SUPABASE_ANON_KEY}`,
+        "apikey": SUPABASE_ANON_KEY,
+      },
+      body: JSON.stringify({ type, value }),
     });
-    if (error) throw error;
+
+    // Extract rate-limit headers and update quota store
+    if (providerId) {
+      const rateHeaders: Record<string, string> = {};
+      for (const header of ["X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset"]) {
+        const val = res.headers.get(header);
+        if (val) rateHeaders[header] = val;
+      }
+      if (Object.keys(rateHeaders).length > 0) {
+        updateQuotaFromHeaders(providerId, rateHeaders);
+      } else {
+        // No headers from API — just decrement optimistically
+        decrementQuota(providerId);
+      }
+    }
+
+    if (!res.ok) {
+      throw new Error(`Edge function error (${res.status})`);
+    }
+
+    const data = await res.json();
     return data.result;
   } catch (e: any) {
     if (retries < MAX_RETRIES) {

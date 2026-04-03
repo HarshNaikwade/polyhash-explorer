@@ -184,7 +184,7 @@ export const CommandBar = ({
                   <span className="text-muted-foreground/60"> / {limit}</span>
                 </p>
                 <p className="font-mono text-[9px] text-muted-foreground/50 mt-0.5 leading-tight">
-                  {resetEpoch > 0 ? resetTimeFormatted : "Daily quota"}
+                  {resetTimeFormatted || "Daily quota"}
                 </p>
               </>
             )}

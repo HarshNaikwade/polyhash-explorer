@@ -40,7 +40,7 @@ export function useQuota(providerId: string) {
     limit: quota?.rate_limit ?? 0,
     remaining: quota?.remaining ?? 0,
     resetEpoch: quota?.reset_epoch ?? 0,
-    resetTimeFormatted: quota ? formatResetTime(quota.reset_epoch) : "",
+    resetTimeFormatted: quota ? formatResetTime() : "",
     refetch: fetchQuota,
   };
 }

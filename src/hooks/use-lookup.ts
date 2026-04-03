@@ -108,7 +108,8 @@ export function useLookup<T extends { input: string; error: string | null }>({
   const handleStop = useCallback(() => {
     stopLookup();
     setLoading(false);
-  }, []);
+    localStorage.removeItem(storageKey);
+  }, [storageKey]);
 
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;

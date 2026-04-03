@@ -9,6 +9,8 @@ const MAX_RETRIES = 3;
 const RATE_LIMITED_FUNCTIONS = new Set(["lookup-hashes"]);
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
+let activeAbortController: AbortController | null = null;
+
 interface CacheEntry<T> {
   timestamp: number;
   data: T;
@@ -79,25 +81,37 @@ async function singleLookup(
   edgeFunction: string,
   type: string,
   value: string,
+  signal: AbortSignal,
   retries = 0
 ): Promise<any> {
   try {
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+
     const { data, error } = await supabase.functions.invoke(edgeFunction, {
       body: { type, value },
     });
+    if (signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (error) throw error;
     return data.result;
   } catch (e: any) {
+    if (e.name === "AbortError" || signal.aborted) throw e;
     if (retries < MAX_RETRIES) {
-      await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
-      return singleLookup(edgeFunction, type, value, retries + 1);
+      await new Promise((r) => {
+        const t = setTimeout(r, RETRY_DELAY_MS);
+        signal.addEventListener("abort", () => { clearTimeout(t); r(undefined); }, { once: true });
+      });
+      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
+      return singleLookup(edgeFunction, type, value, signal, retries + 1);
     }
     return { input: value, error: String(e) };
   }
 }
 
 export function stopLookup() {
-  (window as any).__lookupAborted = true;
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
 }
 
 function mapResultsToOriginal<T extends { input: string }>(
@@ -114,7 +128,13 @@ export async function startLookup<T extends { input: string }>(
   edgeFunction: string,
   callbacks: LookupCallbacks<T>
 ) {
-  (window as any).__lookupAborted = false;
+  // Abort any previous lookup
+  if (activeAbortController) {
+    activeAbortController.abort();
+  }
+  const abortController = new AbortController();
+  activeAbortController = abortController;
+  const signal = abortController.signal;
 
   const cache = getCache<T>(storageKey);
   const unique = [...new Set(originalValues.map((v) => v.trim()).filter(Boolean))];
@@ -149,36 +169,57 @@ export async function startLookup<T extends { input: string }>(
   const batchSize = isRateLimited ? VT_BATCH_SIZE : state.pending.length;
 
   while (state.pending.length > 0) {
-    if ((window as any).__lookupAborted) return;
+    if (signal.aborted) {
+      clearState(storageKey);
+      return;
+    }
 
     const batch = state.pending.slice(0, batchSize);
 
     for (const item of batch) {
-      if ((window as any).__lookupAborted) return;
-
-      const result = await singleLookup(edgeFunction, type, item);
-
-      if (result.error === "QUOTA_EXCEEDED") {
-        quotaExceeded = true;
-        break;
+      if (signal.aborted) {
+        clearState(storageKey);
+        return;
       }
 
-      state.completed.push(item);
-      state.pending = state.pending.filter((p) => p !== item);
-      state.results[item] = result as T;
-      setCache(storageKey, item, result as T);
-      saveState(storageKey, state);
+      try {
+        const result = await singleLookup(edgeFunction, type, item, signal);
 
-      callbacks.onProgress(
-        state.completed.length, total,
-        mapResultsToOriginal(originalValues, state.results), originalValues
-      );
+        if (result.error === "QUOTA_EXCEEDED") {
+          quotaExceeded = true;
+          break;
+        }
+
+        state.completed.push(item);
+        state.pending = state.pending.filter((p) => p !== item);
+        state.results[item] = result as T;
+        setCache(storageKey, item, result as T);
+        saveState(storageKey, state);
+
+        callbacks.onProgress(
+          state.completed.length, total,
+          mapResultsToOriginal(originalValues, state.results), originalValues
+        );
+      } catch (e: any) {
+        if (e.name === "AbortError" || signal.aborted) {
+          clearState(storageKey);
+          return;
+        }
+        throw e;
+      }
     }
 
     if (quotaExceeded) break;
 
     if (state.pending.length > 0 && isRateLimited) {
-      await new Promise((r) => setTimeout(r, VT_BATCH_DELAY_MS));
+      await new Promise((r) => {
+        const t = setTimeout(r, VT_BATCH_DELAY_MS);
+        signal.addEventListener("abort", () => { clearTimeout(t); r(undefined); }, { once: true });
+      });
+      if (signal.aborted) {
+        clearState(storageKey);
+        return;
+      }
     }
   }
 

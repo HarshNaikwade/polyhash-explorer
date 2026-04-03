@@ -15,12 +15,11 @@ export const DEFAULT_QUOTAS: Record<string, QuotaInfo> = {
   abuseipdb: { provider_id: "abuseipdb", rate_limit: 1000, remaining: 1000, reset_epoch: 0 },
 };
 
-/** Format reset time as a human-readable string. */
-export function formatResetTime(resetEpoch: number): string {
-  if (!resetEpoch || resetEpoch === 0) return "Unknown";
-  const date = new Date(resetEpoch * 1000);
-  const now = Date.now();
-  const diffMs = date.getTime() - now;
+/** Calculate time remaining until midnight UTC and format it. */
+export function formatResetTime(_resetEpoch?: number): string {
+  const now = new Date();
+  const midnightUTC = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1, 0, 0, 0));
+  const diffMs = midnightUTC.getTime() - now.getTime();
 
   if (diffMs <= 0) return "Soon";
 

@@ -8,11 +8,23 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 
+const DAILY_LIMITS: Record<string, number> = {
+  virustotal: 500,
+  abuseipdb: 1000,
+};
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
+}
+
+/** Check if updated_at belongs to a previous UTC day */
+function needsReset(updatedAt: string): boolean {
+  const todayUTC = new Date().toISOString().split("T")[0];
+  const storedDate = new Date(updatedAt).toISOString().split("T")[0];
+  return storedDate !== todayUTC;
 }
 
 serve(async (req) => {
@@ -26,11 +38,10 @@ serve(async (req) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    // Check if a specific provider was requested
     const url = new URL(req.url);
     const providerId = url.searchParams.get("provider");
 
-    let query = db.from("api_quotas").select("provider_id, rate_limit, remaining, reset_epoch");
+    let query = db.from("api_quotas").select("provider_id, rate_limit, remaining, reset_epoch, updated_at");
     if (providerId) {
       query = query.eq("provider_id", providerId);
     }
@@ -41,27 +52,32 @@ serve(async (req) => {
       return jsonResponse({ error: error.message }, 500);
     }
 
-    // Auto-reset expired quotas
-    const now = Math.floor(Date.now() / 1000);
-    const defaults: Record<string, number> = { virustotal: 500, abuseipdb: 1000 };
+    const results = await Promise.all(
+      (data ?? []).map(async (row) => {
+        if (needsReset(row.updated_at)) {
+          const freshRemaining = DAILY_LIMITS[row.provider_id] ?? row.rate_limit;
+          // Reset in DB
+          await db.from("api_quotas").update({
+            remaining: freshRemaining,
+            reset_epoch: 0,
+            updated_at: new Date().toISOString(),
+          }).eq("provider_id", row.provider_id);
 
-    const results = (data ?? []).map((row) => {
-      if (row.reset_epoch > 0 && row.reset_epoch < now) {
-        // Reset expired quota in DB (fire and forget)
-        db.from("api_quotas").update({
-          remaining: defaults[row.provider_id] ?? 0,
-          reset_epoch: 0,
-          updated_at: new Date().toISOString(),
-        }).eq("provider_id", row.provider_id).then(() => {});
-
+          return {
+            provider_id: row.provider_id,
+            rate_limit: row.rate_limit,
+            remaining: freshRemaining,
+            reset_epoch: 0,
+          };
+        }
         return {
-          ...row,
-          remaining: defaults[row.provider_id] ?? 0,
-          reset_epoch: 0,
+          provider_id: row.provider_id,
+          rate_limit: row.rate_limit,
+          remaining: row.remaining,
+          reset_epoch: row.reset_epoch,
         };
-      }
-      return row;
-    });
+      })
+    );
 
     return jsonResponse({ quotas: results });
   } catch (e) {

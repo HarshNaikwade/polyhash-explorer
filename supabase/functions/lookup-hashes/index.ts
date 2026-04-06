@@ -8,6 +8,11 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
+const DAILY_LIMITS: Record<string, number> = {
+  virustotal: 500,
+  abuseipdb: 1000,
+};
+
 function jsonResponse(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
     status,
@@ -22,10 +27,39 @@ function getSupabaseAdmin() {
   );
 }
 
+function needsReset(updatedAt: string): boolean {
+  const todayUTC = new Date().toISOString().split("T")[0];
+  const storedDate = new Date(updatedAt).toISOString().split("T")[0];
+  return storedDate !== todayUTC;
+}
+
+/** Ensure quota is fresh (reset if new UTC day), then return current remaining */
+async function ensureQuotaFresh(providerId: string): Promise<number> {
+  const db = getSupabaseAdmin();
+  const { data } = await db
+    .from("api_quotas")
+    .select("remaining, updated_at, rate_limit")
+    .eq("provider_id", providerId)
+    .single();
+
+  if (!data) return 0;
+
+  if (needsReset(data.updated_at)) {
+    const freshRemaining = DAILY_LIMITS[providerId] ?? data.rate_limit;
+    await db.from("api_quotas").update({
+      remaining: freshRemaining,
+      reset_epoch: 0,
+      updated_at: new Date().toISOString(),
+    }).eq("provider_id", providerId);
+    return freshRemaining;
+  }
+
+  return data.remaining;
+}
+
 async function updateQuota(providerId: string, headers: Headers) {
   const limit = headers.get("X-RateLimit-Limit");
   const remaining = headers.get("X-RateLimit-Remaining");
-  const reset = headers.get("X-RateLimit-Reset");
 
   if (!remaining && !limit) return;
 
@@ -33,7 +67,6 @@ async function updateQuota(providerId: string, headers: Headers) {
   const updates: Record<string, any> = { updated_at: new Date().toISOString() };
   if (limit) updates.rate_limit = parseInt(limit, 10);
   if (remaining) updates.remaining = parseInt(remaining, 10);
-  if (reset) updates.reset_epoch = parseInt(reset, 10);
 
   await db.from("api_quotas").update(updates).eq("provider_id", providerId);
 }
@@ -42,23 +75,11 @@ async function decrementQuota(providerId: string) {
   const db = getSupabaseAdmin();
   const { data } = await db
     .from("api_quotas")
-    .select("remaining, reset_epoch")
+    .select("remaining")
     .eq("provider_id", providerId)
     .single();
 
   if (!data) return;
-
-  // If reset time has passed, reset to defaults
-  const now = Math.floor(Date.now() / 1000);
-  if (data.reset_epoch > 0 && data.reset_epoch < now) {
-    const defaults: Record<string, number> = { virustotal: 500, abuseipdb: 1000 };
-    await db.from("api_quotas").update({
-      remaining: defaults[providerId] ?? 0,
-      reset_epoch: 0,
-      updated_at: new Date().toISOString(),
-    }).eq("provider_id", providerId);
-    return;
-  }
 
   await db.from("api_quotas").update({
     remaining: Math.max(0, data.remaining - 1),
@@ -104,9 +125,13 @@ serve(async (req) => {
     const trimmed = value.trim();
     const lookupType = type ?? "hash";
 
+    // Ensure quota is fresh and check remaining before making API call
+    const currentRemaining = await ensureQuotaFresh("virustotal");
+    if (currentRemaining <= 0) {
+      return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+    }
+
     let url: string;
-    const method = "GET";
-    let body: string | undefined;
 
     switch (lookupType) {
       case "ip":
@@ -122,7 +147,6 @@ serve(async (req) => {
           body: `url=${encodeURIComponent(trimmed)}`,
         });
 
-        // Update quota from headers
         if (scanRes.headers.get("X-RateLimit-Remaining")) {
           await updateQuota("virustotal", scanRes.headers);
         } else {
@@ -194,12 +218,9 @@ serve(async (req) => {
     }
 
     const res = await fetch(url, {
-      method,
       headers: { "x-apikey": apiKey },
-      ...(body ? { body } : {}),
     });
 
-    // Update quota from response headers
     if (res.headers.get("X-RateLimit-Remaining")) {
       await updateQuota("virustotal", res.headers);
     } else {

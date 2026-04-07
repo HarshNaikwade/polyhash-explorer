@@ -24,7 +24,7 @@ const Index = () => {
           <div className="inline-flex items-center gap-3 mb-2">
             <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-primary" aria-hidden />
             <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground glow-text">
-              SOC Tool
+              ThreatLens
             </h1>
           </div>
           <p className="text-muted-foreground font-mono text-xs tracking-wide">

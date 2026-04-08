@@ -1,5 +1,6 @@
-import { Shield, Hash, Globe, Link, Server } from "lucide-react";
+import { Hash, Globe, Link, Server } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
+import logo from "@/assets/logo.png";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
 
@@ -22,7 +23,7 @@ const Index = () => {
         {/* Header */}
         <header className="mb-8 sm:mb-10 text-center">
           <div className="inline-flex items-center gap-3 mb-2">
-            <Shield className="w-6 h-6 sm:w-7 sm:h-7 text-primary" aria-hidden />
+            <img src={logo} alt="ThreatLens logo" className="w-7 h-7 sm:w-8 sm:h-8 rounded-md" />
             <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground glow-text">
               ThreatLens
             </h1>

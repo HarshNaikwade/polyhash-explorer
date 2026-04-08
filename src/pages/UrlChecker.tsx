@@ -18,11 +18,9 @@ export interface UrlResult {
 
 const COLUMNS: ColumnDef[] = [
   { key: "input", label: "URL" },
-  { key: "malicious", label: "Malicious" },
-  { key: "suspicious", label: "Suspicious" },
   {
     key: "detection_ratio",
-    label: "Detection",
+    label: "Detection Score",
     render: (val, row) =>
       val ? (
         <span className={(row.malicious ?? 0) + (row.suspicious ?? 0) > 0 ? "text-destructive" : "text-accent"}>
@@ -38,9 +36,7 @@ const COLUMNS: ColumnDef[] = [
 
 const CSV_HEADERS = [
   { key: "input", label: "URL" },
-  { key: "malicious", label: "Malicious" },
-  { key: "suspicious", label: "Suspicious" },
-  { key: "detection_ratio", label: "Detection Ratio" },
+  { key: "detection_ratio", label: "Detection Score" },
   { key: "categories", label: "Categories" },
   { key: "reputation", label: "Reputation" },
   { key: "error", label: "Error" },

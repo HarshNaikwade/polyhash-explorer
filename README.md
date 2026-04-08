@@ -103,6 +103,87 @@ npm install
 npm run dev
 ```
 
+## Running the Project Outside Lovable
+
+### Prerequisites
+
+- **Node.js** >= 18
+- **npm** (bundled with Node.js) or **pnpm**
+- **Supabase CLI** (for running edge functions locally)
+- A **Supabase project** (free tier works) — or use the hosted instance
+
+### Environment Variables
+
+Create a `.env` file in the project root with the following variables:
+
+| Variable | Description |
+|----------|-------------|
+| `VITE_SUPABASE_URL` | Your Supabase project URL (e.g. `https://<ref>.supabase.co`) |
+| `VITE_SUPABASE_PUBLISHABLE_KEY` | Supabase anon/public key for client-side auth |
+| `VITE_SUPABASE_PROJECT_ID` | Supabase project reference ID |
+
+Edge functions also require these **Supabase secrets** (set via `supabase secrets set`):
+
+| Secret | Description |
+|--------|-------------|
+| `VIRUSTOTAL_API_KEY` | VirusTotal API v3 key — get one free at [virustotal.com](https://www.virustotal.com/) |
+| `ABUSEIPDB_API_KEY` | AbuseIPDB API v2 key — get one free at [abuseipdb.com](https://www.abuseipdb.com/) |
+
+### Installation
+
+```bash
+# 1. Clone the repository
+git clone <repo-url>
+cd <project-folder>
+
+# 2. Install dependencies
+npm install
+
+# 3. Create .env with your Supabase credentials
+cp .env.example .env   # then edit with your values
+
+# 4. Start the development server
+npm run dev
+```
+
+The app will be available at `http://localhost:5173`.
+
+### Running Edge Functions Locally
+
+The backend logic (API proxying) runs as Supabase Edge Functions. To run them locally:
+
+```bash
+# Start the local Supabase stack (requires Docker)
+supabase start
+
+# Serve edge functions with hot reload
+supabase functions serve
+
+# Set secrets for local development
+supabase secrets set VIRUSTOTAL_API_KEY=your_key_here
+supabase secrets set ABUSEIPDB_API_KEY=your_key_here
+```
+
+Update `VITE_SUPABASE_URL` in `.env` to point to your local Supabase instance (typically `http://127.0.0.1:54321`).
+
+### Build and Deployment
+
+```bash
+# Build for production
+npm run build
+
+# Preview the production build locally
+npm run preview
+```
+
+The build output is in the `dist/` folder. Deploy it to any static hosting provider:
+
+- **Vercel**: `npx vercel --prod`
+- **Netlify**: Drag-and-drop `dist/` folder or use `netlify deploy --prod --dir=dist`
+- **VPS / self-hosted**: Serve `dist/` with Nginx, Caddy, or any static file server
+
+> **Note**: Edge functions must be deployed to a Supabase project. Run `supabase functions deploy` to push them to your hosted Supabase instance.
+
 ## Recreation Prompt
 
 > Build a React 18 + Vite + Tailwind CSS threat intelligence lookup tool called "SOC Tool". It should support 4 lookup types: Hash, IP, URL, and Domain — each as a lazy-loaded page with React Router 6. Use a dark matte glass UI aesthetic with Space Grotesk (display) and JetBrains Mono (monospace) fonts. All glass panels use consistent semi-transparent backgrounds with subtle backdrop blur.

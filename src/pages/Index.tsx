@@ -1,5 +1,6 @@
-import { Shield, Hash, Globe, Link, Server } from "lucide-react";
+import { Hash, Globe, Link, Server } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
+import logo from "@/assets/logo.png";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { lazy, Suspense } from "react";
 

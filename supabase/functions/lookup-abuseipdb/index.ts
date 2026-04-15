@@ -116,7 +116,7 @@ serve(async (req) => {
     const trimmed = value.trim();
 
     if (!isValidIP(trimmed)) {
-      return jsonResponse({ error: "Invalid IP address format" }, 400);
+      return jsonResponse({ result: { input: trimmed, error: "Invalid IP address format" } });
     }
 
     const currentRemaining = await ensureQuotaFresh("abuseipdb");

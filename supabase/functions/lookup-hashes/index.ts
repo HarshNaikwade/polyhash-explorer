@@ -151,7 +151,7 @@ serve(async (req) => {
     // Validate input format before any external call
     const validationError = validateInput(trimmed, lookupType);
     if (validationError) {
-      return jsonResponse({ error: validationError }, 400);
+      return jsonResponse({ result: { input: trimmed, error: validationError } });
     }
 
     const currentRemaining = await ensureQuotaFresh("virustotal");

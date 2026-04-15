@@ -20,11 +20,6 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function validateApiKey(req: Request): boolean {
-  const apikey = req.headers.get("apikey");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  return !!apikey && !!anonKey && apikey === anonKey;
-}
 
 /** Check if updated_at belongs to a previous UTC day */
 function needsReset(updatedAt: string): boolean {
@@ -38,9 +33,6 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  if (!validateApiKey(req)) {
-    return jsonResponse({ error: "Unauthorized" }, 401);
-  }
 
   try {
     const db = createClient(

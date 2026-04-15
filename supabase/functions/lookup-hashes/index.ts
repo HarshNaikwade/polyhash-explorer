@@ -20,11 +20,6 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function validateApiKey(req: Request): boolean {
-  const apikey = req.headers.get("apikey");
-  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
-  return !!apikey && !!anonKey && apikey === anonKey;
-}
 
 function getSupabaseAdmin() {
   return createClient(
@@ -136,9 +131,6 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-  if (!validateApiKey(req)) {
-    return jsonResponse({ error: "Unauthorized" }, 401);
-  }
 
   const apiKey = Deno.env.get("VIRUSTOTAL_API_KEY");
   if (!apiKey) {

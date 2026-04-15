@@ -20,7 +20,6 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-
 function getSupabaseAdmin() {
   return createClient(
     Deno.env.get("SUPABASE_URL")!,
@@ -32,13 +31,6 @@ function needsReset(updatedAt: string): boolean {
   const todayUTC = new Date().toISOString().split("T")[0];
   const storedDate = new Date(updatedAt).toISOString().split("T")[0];
   return storedDate !== todayUTC;
-}
-
-// Validate IPv4 or IPv6 address format
-const IPV4_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
-const IPV6_RE = /^[0-9a-fA-F:]+$/;
-function isValidIP(value: string): boolean {
-  return IPV4_RE.test(value) || IPV6_RE.test(value);
 }
 
 async function ensureQuotaFresh(providerId: string): Promise<number> {
@@ -99,11 +91,9 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-
   const apiKey = Deno.env.get("ABUSEIPDB_API_KEY");
   if (!apiKey) {
-    console.error("[lookup-abuseipdb] ABUSEIPDB_API_KEY not configured");
-    return jsonResponse({ error: "Internal server error" }, 500);
+    return jsonResponse({ error: "ABUSEIPDB_API_KEY not configured" }, 500);
   }
 
   try {
@@ -115,10 +105,7 @@ serve(async (req) => {
 
     const trimmed = value.trim();
 
-    if (!isValidIP(trimmed)) {
-      return jsonResponse({ result: { input: trimmed, error: "Invalid IP address format" } });
-    }
-
+    // Ensure quota is fresh and check remaining before making API call
     const currentRemaining = await ensureQuotaFresh("abuseipdb");
     if (currentRemaining <= 0) {
       return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
@@ -146,8 +133,7 @@ serve(async (req) => {
       return jsonResponse({ result: { input: trimmed, error: "Not a valid IP address" } });
     }
     if (!res.ok) {
-      console.error("[lookup-abuseipdb] API error:", res.status);
-      return jsonResponse({ result: { input: trimmed, error: "External API error" } });
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
     }
 
     const data = await res.json();
@@ -166,7 +152,6 @@ serve(async (req) => {
       },
     });
   } catch (e) {
-    console.error("[lookup-abuseipdb] Unhandled error:", e);
-    return jsonResponse({ error: "Internal server error" }, 500);
+    return jsonResponse({ error: String(e) }, 500);
   }
 });

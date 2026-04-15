@@ -20,7 +20,6 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-
 function getSupabaseAdmin() {
   return createClient(
     Deno.env.get("SUPABASE_URL")!,
@@ -34,27 +33,7 @@ function needsReset(updatedAt: string): boolean {
   return storedDate !== todayUTC;
 }
 
-// Input validation patterns
-const HASH_RE = /^[a-fA-F0-9]{32,64}$/;
-const IPV4_RE = /^(\d{1,3}\.){3}\d{1,3}$/;
-const IPV6_RE = /^[0-9a-fA-F:]+$/;
-const DOMAIN_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$/;
-
-function validateInput(value: string, type: string): string | null {
-  switch (type) {
-    case "hash":
-      return HASH_RE.test(value) ? null : "Invalid hash format (expected MD5, SHA-1, or SHA-256)";
-    case "ip":
-      return (IPV4_RE.test(value) || IPV6_RE.test(value)) ? null : "Invalid IP address format";
-    case "domain":
-      return (DOMAIN_RE.test(value) && value.length <= 253) ? null : "Invalid domain format";
-    case "url":
-      try { new URL(value); return null; } catch { return "Invalid URL format"; }
-    default:
-      return HASH_RE.test(value) ? null : "Invalid input format";
-  }
-}
-
+/** Ensure quota is fresh (reset if new UTC day), then return current remaining */
 async function ensureQuotaFresh(providerId: string): Promise<number> {
   const db = getSupabaseAdmin();
   const { data } = await db
@@ -131,11 +110,9 @@ serve(async (req) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
-
   const apiKey = Deno.env.get("VIRUSTOTAL_API_KEY");
   if (!apiKey) {
-    console.error("[lookup-hashes] VIRUSTOTAL_API_KEY not configured");
-    return jsonResponse({ error: "Internal server error" }, 500);
+    return jsonResponse({ error: "VIRUSTOTAL_API_KEY not configured" }, 500);
   }
 
   try {
@@ -148,12 +125,7 @@ serve(async (req) => {
     const trimmed = value.trim();
     const lookupType = type ?? "hash";
 
-    // Validate input format before any external call
-    const validationError = validateInput(trimmed, lookupType);
-    if (validationError) {
-      return jsonResponse({ result: { input: trimmed, error: validationError } });
-    }
-
+    // Ensure quota is fresh and check remaining before making API call
     const currentRemaining = await ensureQuotaFresh("virustotal");
     if (currentRemaining <= 0) {
       return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
@@ -163,7 +135,7 @@ serve(async (req) => {
 
     switch (lookupType) {
       case "ip":
-        url = `https://www.virustotal.com/api/v3/ip_addresses/${encodeURIComponent(trimmed)}`;
+        url = `https://www.virustotal.com/api/v3/ip_addresses/${trimmed}`;
         break;
       case "url": {
         const scanRes = await fetch("https://www.virustotal.com/api/v3/urls", {
@@ -185,8 +157,7 @@ serve(async (req) => {
           return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
         }
         if (!scanRes.ok) {
-          console.error("[lookup-hashes] URL scan API error:", scanRes.status);
-          return jsonResponse({ result: { input: trimmed, error: "External API error" } });
+          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
         }
 
         const scanData = await scanRes.json();
@@ -199,7 +170,7 @@ serve(async (req) => {
         await new Promise((r) => setTimeout(r, 3000));
 
         const analysisRes = await fetch(
-          `https://www.virustotal.com/api/v3/analyses/${encodeURIComponent(analysisId)}`,
+          `https://www.virustotal.com/api/v3/analyses/${analysisId}`,
           { headers: { "x-apikey": apiKey } }
         );
 
@@ -213,8 +184,7 @@ serve(async (req) => {
           return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
         }
         if (!analysisRes.ok) {
-          console.error("[lookup-hashes] Analysis API error:", analysisRes.status);
-          return jsonResponse({ result: { input: trimmed, error: "External API error" } });
+          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } });
         }
 
         const analysisData = await analysisRes.json();
@@ -240,10 +210,10 @@ serve(async (req) => {
         });
       }
       case "domain":
-        url = `https://www.virustotal.com/api/v3/domains/${encodeURIComponent(trimmed)}`;
+        url = `https://www.virustotal.com/api/v3/domains/${trimmed}`;
         break;
       default:
-        url = `https://www.virustotal.com/api/v3/files/${encodeURIComponent(trimmed)}`;
+        url = `https://www.virustotal.com/api/v3/files/${trimmed}`;
         break;
     }
 
@@ -270,8 +240,7 @@ serve(async (req) => {
       return jsonResponse({ result: { input: trimmed, error: `Not a valid ${(typeLabels[lookupType] ?? "input").toLowerCase()}` } });
     }
     if (!res.ok) {
-      console.error("[lookup-hashes] API error:", res.status);
-      return jsonResponse({ result: { input: trimmed, error: "External API error" } });
+      return jsonResponse({ result: { input: trimmed, error: `API error (${res.status})` } });
     }
 
     const data = await res.json();
@@ -314,7 +283,6 @@ serve(async (req) => {
       },
     });
   } catch (e) {
-    console.error("[lookup-hashes] Unhandled error:", e);
-    return jsonResponse({ error: "Internal server error" }, 500);
+    return jsonResponse({ error: String(e) }, 500);
   }
 });

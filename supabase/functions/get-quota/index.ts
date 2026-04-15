@@ -20,7 +20,6 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-
 /** Check if updated_at belongs to a previous UTC day */
 function needsReset(updatedAt: string): boolean {
   const todayUTC = new Date().toISOString().split("T")[0];
@@ -32,7 +31,6 @@ serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
-
 
   try {
     const db = createClient(
@@ -51,14 +49,14 @@ serve(async (req) => {
     const { data, error } = await query;
 
     if (error) {
-      console.error("[get-quota] DB error:", error.message);
-      return jsonResponse({ error: "Internal server error" }, 500);
+      return jsonResponse({ error: error.message }, 500);
     }
 
     const results = await Promise.all(
       (data ?? []).map(async (row) => {
         if (needsReset(row.updated_at)) {
           const freshRemaining = DAILY_LIMITS[row.provider_id] ?? row.rate_limit;
+          // Reset in DB
           await db.from("api_quotas").update({
             remaining: freshRemaining,
             reset_epoch: 0,
@@ -83,7 +81,6 @@ serve(async (req) => {
 
     return jsonResponse({ quotas: results });
   } catch (e) {
-    console.error("[get-quota] Unhandled error:", e);
-    return jsonResponse({ error: "Internal server error" }, 500);
+    return jsonResponse({ error: String(e) }, 500);
   }
 });

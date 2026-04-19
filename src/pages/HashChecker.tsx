@@ -69,6 +69,7 @@ const HashChecker = () => {
         provider={lookup.provider}
         onProviderChange={lookup.setProvider}
         onValuesChange={lookup.setAllValues}
+        providerLocked={lookup.loading}
       />
 
       <LookupActions

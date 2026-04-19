@@ -20,6 +20,7 @@ interface CommandBarProps {
   provider: string;
   onProviderChange: (id: string) => void;
   onValuesChange: (values: string[]) => void;
+  providerLocked?: boolean;
 }
 
 const MAX_INPUT_LENGTH = 500_000; // ~500KB max paste size
@@ -30,6 +31,7 @@ export const CommandBar = ({
   provider,
   onProviderChange,
   onValuesChange,
+  providerLocked = false,
 }: CommandBarProps) => {
   const [text, setText] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
@@ -119,29 +121,43 @@ export const CommandBar = ({
         <div className="shrink-0 border-t sm:border-t-0 sm:border-l border-border/30 flex flex-col">
           <DropdownMenu
             modal={false}
-            open={hasMultipleProviders ? dropdownOpen : false}
+            open={hasMultipleProviders && !providerLocked ? dropdownOpen : false}
             onOpenChange={setDropdownOpen}
           >
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                disabled={!hasMultipleProviders}
-                className="flex w-full sm:w-auto h-10 min-w-0 sm:min-w-[140px] items-center justify-center gap-2 px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted/50 disabled:cursor-default disabled:hover:bg-transparent"
-                aria-label={`Provider: ${currentProvider?.name}`}
-              >
-                <span className="truncate font-mono">{currentProvider?.name}</span>
-                {hasMultipleProviders && (
-                  <ChevronDown
-                    className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
-                      dropdownOpen ? "rotate-180" : ""
-                    }`}
-                    aria-hidden
-                  />
-                )}
-              </button>
-            </DropdownMenuTrigger>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    disabled={!hasMultipleProviders || providerLocked}
+                    className="flex w-full sm:w-auto h-10 min-w-0 sm:min-w-[140px] items-center justify-center gap-2 px-4 text-xs font-semibold text-foreground transition-colors hover:bg-muted/50 disabled:cursor-not-allowed disabled:opacity-60 disabled:hover:bg-transparent"
+                    aria-label={`Provider: ${currentProvider?.name}`}
+                  >
+                    <span className="truncate font-mono">{currentProvider?.name}</span>
+                    {hasMultipleProviders && (
+                      <ChevronDown
+                        className={`h-3 w-3 shrink-0 transition-transform duration-200 ${
+                          dropdownOpen ? "rotate-180" : ""
+                        }`}
+                        aria-hidden
+                      />
+                    )}
+                  </button>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              {providerLocked && (
+                <TooltipContent
+                  side="top"
+                  align="end"
+                  sideOffset={8}
+                  className="rounded-lg border border-border bg-popover px-3 py-2 font-mono text-xs text-popover-foreground shadow-xl"
+                >
+                  Stop the current run to switch API
+                </TooltipContent>
+              )}
+            </Tooltip>
 
-            {hasMultipleProviders && (
+            {hasMultipleProviders && !providerLocked && (
               <DropdownMenuContent
                 align="end"
                 side="bottom"

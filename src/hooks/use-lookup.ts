@@ -10,9 +10,7 @@ interface UseLookupOptions<T> {
   defaultProvider: string;
   csvHeaders: { key: string; label: string }[];
   csvFilename: string;
-  /** Optional transform before CSV export (e.g. computed fields) */
   csvTransform?: (results: T[], provider: string) => Record<string, any>[];
-  /** Optional filter before CSV export */
   csvFilter?: (results: T[], filterState: boolean) => T[];
 }
 
@@ -27,7 +25,8 @@ export function useLookup<T extends { input: string; error: string | null }>({
 }: UseLookupOptions<T>) {
   const [allValues, setAllValues] = useState<string[]>([]);
   const [provider, setProvider] = useState(defaultProvider);
-  const [results, setResults] = useState<T[]>([]);
+  // Authoritative store: input -> result (persists across provider switches & re-runs)
+  const [resultsMap, setResultsMap] = useState<Record<string, T>>({});
   const [loading, setLoading] = useState(false);
   const [quotaExceeded, setQuotaExceeded] = useState(false);
   const [progress, setProgress] = useState({ completed: 0, total: 0 });
@@ -36,7 +35,23 @@ export function useLookup<T extends { input: string; error: string | null }>({
 
   const uniqueCount = new Set(allValues.map((v) => v.trim()).filter(Boolean)).size;
 
-  // Cleanup on unmount
+  // Derived ordered results aligned to current input list (only entries we have results for)
+  const results: T[] = (() => {
+    const seen = new Set<string>();
+    const ordered: T[] = [];
+    for (const v of allValues) {
+      const key = v.trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      if (resultsMap[key]) ordered.push(resultsMap[key]);
+    }
+    // Include any extra results not in current input (e.g., resumed)
+    for (const [k, r] of Object.entries(resultsMap)) {
+      if (!seen.has(k)) ordered.push(r);
+    }
+    return ordered;
+  })();
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -44,26 +59,34 @@ export function useLookup<T extends { input: string; error: string | null }>({
     };
   }, []);
 
-  // Resume pending lookups from localStorage
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (!saved) return;
-      const state = JSON.parse(saved);
-      if (!state.pending?.length) return;
+  const mergeResults = useCallback((incoming: T[]) => {
+    setResultsMap((prev) => {
+      const next = { ...prev };
+      for (const r of incoming) {
+        if (r && r.input && !next[r.input]) {
+          next[r.input] = r;
+        } else if (r && r.input) {
+          // Only overwrite if new result has no error and old had error, otherwise keep first
+          const existing = next[r.input];
+          if (existing?.error && !r.error) next[r.input] = r;
+        }
+      }
+      return next;
+    });
+  }, []);
 
-      setLoading(true);
-      const resumeValues = [...state.completed, ...state.pending];
+  const runLookup = useCallback(
+    (valuesToProcess: string[], totalForProgress: number, alreadyComplete: number) => {
       const prov = getProvider(provider);
-      startLookup<T>(type, resumeValues, storageKey, prov?.edgeFunction ?? "lookup-hashes", {
-        onProgress: (completed, total, res) => {
+      startLookup<T>(type, valuesToProcess, storageKey, prov?.edgeFunction ?? "lookup-hashes", {
+        onProgress: (completed, _total, res) => {
           if (!mountedRef.current) return;
-          setProgress({ completed, total });
-          setResults([...res]);
+          setProgress({ completed: completed + alreadyComplete, total: totalForProgress });
+          mergeResults(res);
         },
         onComplete: (res, quota) => {
           if (!mountedRef.current) return;
-          setResults([...res]);
+          mergeResults(res);
           setQuotaExceeded(quota);
           setLoading(false);
         },
@@ -72,38 +95,48 @@ export function useLookup<T extends { input: string; error: string | null }>({
           setLoading(false);
         },
       });
+    },
+    [provider, type, storageKey, mergeResults]
+  );
+
+  // Resume pending lookups from localStorage on mount
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (!saved) return;
+      const state = JSON.parse(saved);
+      if (!state.pending?.length) return;
+
+      // Seed map with previously completed results
+      if (state.results) {
+        setResultsMap((prev) => ({ ...state.results, ...prev }));
+      }
+      const total = (state.completed?.length ?? 0) + state.pending.length;
+      setLoading(true);
+      setProgress({ completed: state.completed?.length ?? 0, total });
+      runLookup(state.pending, total, state.completed?.length ?? 0);
     } catch {
-      // Corrupted state - ignore
+      // ignore
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleLookup = useCallback(() => {
     if (allValues.length === 0) return;
+    const unique = Array.from(new Set(allValues.map((v) => v.trim()).filter(Boolean)));
+    // Skip already validated (no error)
+    const remaining = unique.filter((v) => !resultsMap[v] || resultsMap[v].error);
+    if (remaining.length === 0) return;
+
     setLoading(true);
-    setResults([]);
     setQuotaExceeded(false);
-    setProgress({ completed: 0, total: uniqueCount });
+    const alreadyDone = unique.length - remaining.length;
+    setProgress({ completed: alreadyDone, total: unique.length });
+    // Clear any stale resume state for new run
     localStorage.removeItem(storageKey);
 
-    const prov = getProvider(provider);
-    startLookup<T>(type, allValues, storageKey, prov?.edgeFunction ?? "lookup-hashes", {
-      onProgress: (completed, total, res) => {
-        if (!mountedRef.current) return;
-        setProgress({ completed, total });
-        setResults([...res]);
-      },
-      onComplete: (res, quota) => {
-        if (!mountedRef.current) return;
-        setResults([...res]);
-        setQuotaExceeded(quota);
-        setLoading(false);
-      },
-      onError: () => {
-        if (!mountedRef.current) return;
-        setLoading(false);
-      },
-    });
-  }, [allValues, uniqueCount, provider, type, storageKey]);
+    runLookup(remaining, unique.length, alreadyDone);
+  }, [allValues, resultsMap, storageKey, runLookup]);
 
   const handleStop = useCallback(() => {
     stopLookup();
@@ -114,14 +147,8 @@ export function useLookup<T extends { input: string; error: string | null }>({
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
     let exportData: Record<string, any>[] = results;
-
-    if (csvFilter) {
-      exportData = csvFilter(results, filterActive);
-    }
-    if (csvTransform) {
-      exportData = csvTransform(exportData as T[], provider);
-    }
-
+    if (csvFilter) exportData = csvFilter(results, filterActive);
+    if (csvTransform) exportData = csvTransform(exportData as T[], provider);
     exportCSV(exportData, csvHeaders, csvFilename);
   }, [results, filterActive, provider, csvHeaders, csvFilename, csvFilter, csvTransform]);
 

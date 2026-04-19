@@ -59,16 +59,17 @@ export function useLookup<T extends { input: string; error: string | null }>({
     };
   }, []);
 
-  const mergeResults = useCallback((incoming: T[]) => {
+  const mergeResults = useCallback((incoming: T[], providerId: string) => {
     setResultsMap((prev) => {
       const next = { ...prev };
       for (const r of incoming) {
-        if (r && r.input && !next[r.input]) {
-          next[r.input] = r;
-        } else if (r && r.input) {
-          // Only overwrite if new result has no error and old had error, otherwise keep first
-          const existing = next[r.input];
-          if (existing?.error && !r.error) next[r.input] = r;
+        if (!r || !r.input) continue;
+        const tagged = { ...r, _provider: providerId } as T;
+        const existing = next[r.input];
+        if (!existing) {
+          next[r.input] = tagged;
+        } else if (existing.error && !r.error) {
+          next[r.input] = tagged;
         }
       }
       return next;
@@ -82,11 +83,11 @@ export function useLookup<T extends { input: string; error: string | null }>({
         onProgress: (completed, _total, res) => {
           if (!mountedRef.current) return;
           setProgress({ completed: completed + alreadyComplete, total: totalForProgress });
-          mergeResults(res);
+          mergeResults(res, provider);
         },
         onComplete: (res, quota) => {
           if (!mountedRef.current) return;
-          mergeResults(res);
+          mergeResults(res, provider);
           setQuotaExceeded(quota);
           setLoading(false);
         },

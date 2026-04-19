@@ -136,7 +136,9 @@ export async function startLookup<T extends { input: string }>(
   activeAbortController = abortController;
   const signal = abortController.signal;
 
-  const cache = getCache<T>(storageKey);
+  // Scope cache per edge-function so different providers don't share cached payloads
+  const cacheKey = `${storageKey}__${edgeFunction}`;
+  const cache = getCache<T>(cacheKey);
   const unique = [...new Set(originalValues.map((v) => v.trim()).filter(Boolean))];
 
   let state = loadState<T>(storageKey);

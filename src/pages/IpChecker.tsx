@@ -53,9 +53,45 @@ const SEVERITY_CLASSES = {
   ok: "text-accent",
 } as const;
 
+const PROVIDER_BADGES: Record<string, { label: string; className: string }> = {
+  virustotal: {
+    label: "VT",
+    className: "bg-primary/15 text-primary border border-primary/30",
+  },
+  abuseipdb: {
+    label: "AbuseIPDB",
+    className: "bg-accent/15 text-accent border border-accent/30",
+  },
+};
+
+function ProviderBadge({ providerId }: { providerId?: string }) {
+  if (!providerId) return null;
+  const cfg = PROVIDER_BADGES[providerId] ?? {
+    label: providerId,
+    className: "bg-muted text-muted-foreground border border-border",
+  };
+  return (
+    <span
+      className={`inline-flex items-center rounded-md px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider ${cfg.className}`}
+      title={`Validated by ${cfg.label}`}
+    >
+      {cfg.label}
+    </span>
+  );
+}
+
 function getColumns(providerId: string): ColumnDef[] {
   return [
-    { key: "input", label: "IP" },
+    {
+      key: "input",
+      label: "IP",
+      render: (val, row) => (
+        <span className="inline-flex items-center gap-2">
+          <span className="truncate">{val}</span>
+          <ProviderBadge providerId={row._provider} />
+        </span>
+      ),
+    },
     {
       key: "detection_score",
       label: "Score",

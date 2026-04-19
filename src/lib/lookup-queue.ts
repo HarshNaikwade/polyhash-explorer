@@ -195,7 +195,7 @@ export async function startLookup<T extends { input: string }>(
         state.completed.push(item);
         state.pending = state.pending.filter((p) => p !== item);
         state.results[item] = result as T;
-        setCache(storageKey, item, result as T);
+        setCache(cacheKey, item, result as T);
         saveState(storageKey, state);
 
         callbacks.onProgress(

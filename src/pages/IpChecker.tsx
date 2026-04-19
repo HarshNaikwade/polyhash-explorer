@@ -20,12 +20,15 @@ export interface IpResult {
   domain: string | null;
   last_reported_at: string | null;
   error: string | null;
+  /** Provider that produced this row (added by useLookup) */
+  _provider?: string;
 }
 
 function getDetectionScore(
   row: IpResult,
-  providerId: string
+  fallbackProvider: string
 ): { display: string; severity: "bad" | "warn" | "ok" } {
+  const providerId = row._provider ?? fallbackProvider;
   if (providerId === "abuseipdb") {
     const score = row.abuse_confidence_score;
     if (score === null || score === undefined) return { display: "—", severity: "ok" };

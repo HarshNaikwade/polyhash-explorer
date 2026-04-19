@@ -55,7 +55,7 @@ const SEVERITY_CLASSES = {
 
 const PROVIDER_BADGES: Record<string, { label: string; className: string }> = {
   virustotal: {
-    label: "VT",
+    label: "VirusTotal",
     className: "bg-primary/15 text-primary border border-primary/30",
   },
   abuseipdb: {
@@ -109,8 +109,14 @@ function getColumns(providerId: string): ColumnDef[] {
   ];
 }
 
+const PROVIDER_LABELS: Record<string, string> = {
+  virustotal: "VirusTotal",
+  abuseipdb: "AbuseIPDB",
+};
+
 const CSV_HEADERS = [
   { key: "input", label: "IP" },
+  { key: "provider", label: "Provider" },
   { key: "detection_score", label: "Detection Score" },
   { key: "country", label: "Country" },
   { key: "owner_isp", label: "Owner / ISP" },
@@ -127,6 +133,7 @@ const IpChecker = () => {
     csvTransform: (results, provider) =>
       results.map((r) => ({
         ...r,
+        provider: PROVIDER_LABELS[r._provider ?? provider] ?? (r._provider ?? provider),
         detection_score: getDetectionScore(r, provider).display,
         owner_isp: r.as_owner || r.isp || "",
       })),

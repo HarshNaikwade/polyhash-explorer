@@ -138,73 +138,83 @@ serve(async (req) => {
         url = `https://www.virustotal.com/api/v3/ip_addresses/${trimmed}`;
         break;
       case "url": {
-        const scanRes = await fetch("https://www.virustotal.com/api/v3/urls", {
-          method: "POST",
-          headers: {
-            "x-apikey": apiKey,
-            "Content-Type": "application/x-www-form-urlencoded",
-          },
-          body: `url=${encodeURIComponent(trimmed)}`,
-        });
+        // Compute base64url id (no padding) of the URL — this is VT's canonical URL ID
+        const urlIdBytes = new TextEncoder().encode(trimmed);
+        let b64 = btoa(String.fromCharCode(...urlIdBytes));
+        const urlId = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 
-        if (scanRes.headers.get("X-RateLimit-Remaining")) {
-          await updateQuota("virustotal", scanRes.headers);
-        } else {
-          await decrementQuota("virustotal");
-        }
-
-        if (scanRes.status === 429) {
-          return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
-        }
-        if (!scanRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
-        }
-
-        const scanData = await scanRes.json();
-        const analysisId = scanData.data?.id;
-
-        if (!analysisId) {
-          return jsonResponse({ result: { input: trimmed, error: "Failed to submit URL for scanning" } });
-        }
-
-        await new Promise((r) => setTimeout(r, 3000));
-
-        const analysisRes = await fetch(
-          `https://www.virustotal.com/api/v3/analyses/${analysisId}`,
+        // Try to fetch existing report first
+        let reportRes = await fetch(
+          `https://www.virustotal.com/api/v3/urls/${urlId}`,
           { headers: { "x-apikey": apiKey } }
         );
 
-        if (analysisRes.headers.get("X-RateLimit-Remaining")) {
-          await updateQuota("virustotal", analysisRes.headers);
+        if (reportRes.headers.get("X-RateLimit-Remaining")) {
+          await updateQuota("virustotal", reportRes.headers);
         } else {
           await decrementQuota("virustotal");
         }
 
-        if (analysisRes.status === 429) {
+        if (reportRes.status === 429) {
           return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
         }
-        if (!analysisRes.ok) {
-          return jsonResponse({ result: { input: trimmed, error: `API error (${analysisRes.status})` } });
+
+        // If unknown to VT, submit it for scanning then fetch report
+        if (reportRes.status === 404) {
+          const scanRes = await fetch("https://www.virustotal.com/api/v3/urls", {
+            method: "POST",
+            headers: {
+              "x-apikey": apiKey,
+              "Content-Type": "application/x-www-form-urlencoded",
+            },
+            body: `url=${encodeURIComponent(trimmed)}`,
+          });
+
+          if (scanRes.headers.get("X-RateLimit-Remaining")) {
+            await updateQuota("virustotal", scanRes.headers);
+          } else {
+            await decrementQuota("virustotal");
+          }
+
+          if (scanRes.status === 429) {
+            return jsonResponse({ result: { input: trimmed, error: "QUOTA_EXCEEDED" } });
+          }
+          if (!scanRes.ok) {
+            return jsonResponse({ result: { input: trimmed, error: `API error (${scanRes.status})` } });
+          }
+
+          // Wait briefly for analysis to populate, then fetch the URL report
+          await new Promise((r) => setTimeout(r, 4000));
+
+          reportRes = await fetch(
+            `https://www.virustotal.com/api/v3/urls/${urlId}`,
+            { headers: { "x-apikey": apiKey } }
+          );
+
+          if (reportRes.headers.get("X-RateLimit-Remaining")) {
+            await updateQuota("virustotal", reportRes.headers);
+          } else {
+            await decrementQuota("virustotal");
+          }
         }
 
-        const analysisData = await analysisRes.json();
-        const aAttrs = analysisData.data?.attributes;
-        const aStats = aAttrs?.stats;
-        const aMal = aStats?.malicious ?? 0;
-        const aSus = aStats?.suspicious ?? 0;
-        const aTotal = aStats
-          ? Object.values(aStats).reduce((a: number, b: any) => a + (Number(b) || 0), 0)
-          : null;
+        if (!reportRes.ok) {
+          return jsonResponse({ result: { input: trimmed, error: `API error (${reportRes.status})` } });
+        }
+
+        const reportData = await reportRes.json();
+        const uAttrs = reportData.data?.attributes;
+        const { mal: uMal, sus: uSus, totalEngines: uTotal, detectionRatio: uRatio } = getStats(uAttrs);
 
         return jsonResponse({
           result: {
             input: trimmed,
-            malicious: aMal,
-            suspicious: aSus,
-            total_engines: aTotal,
-            detection_ratio: aTotal !== null ? `${aMal + aSus}/${aTotal}` : null,
-            categories: null,
-            reputation: null,
+            malicious: uMal,
+            suspicious: uSus,
+            total_engines: uTotal,
+            detection_ratio: uRatio,
+            categories: flattenCategories(uAttrs?.categories),
+            reputation: uAttrs?.reputation ?? null,
             error: null,
           },
         });

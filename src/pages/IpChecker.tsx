@@ -4,6 +4,7 @@ import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { LookupActions } from "@/components/LookupActions";
 import { useLookup } from "@/hooks/use-lookup";
+import { PROVIDER_LABELS } from "@/api/providers";
 
 export interface IpResult {
   input: string;
@@ -13,12 +14,7 @@ export interface IpResult {
   detection_ratio: string | null;
   country: string | null;
   as_owner: string | null;
-  network: string | null;
   abuse_confidence_score: number | null;
-  total_reports: number | null;
-  isp: string | null;
-  domain: string | null;
-  last_reported_at: string | null;
   error: string | null;
   /** Provider that produced this row (added by useLookup) */
   _provider?: string;
@@ -102,24 +98,19 @@ function getColumns(providerId: string): ColumnDef[] {
     },
     { key: "country", label: "Country" },
     {
-      key: "owner_isp",
+      key: "as_owner",
       label: "Owner / ISP",
-      render: (_val, row) => row.as_owner || row.isp || "—",
+      render: (_val, row) => row.as_owner || "—",
     },
   ];
 }
-
-const PROVIDER_LABELS: Record<string, string> = {
-  virustotal: "VirusTotal",
-  abuseipdb: "AbuseIPDB",
-};
 
 const CSV_HEADERS = [
   { key: "input", label: "IP" },
   { key: "provider", label: "Provider" },
   { key: "detection_score", label: "Detection Score" },
   { key: "country", label: "Country" },
-  { key: "owner_isp", label: "Owner / ISP" },
+  { key: "as_owner", label: "Owner / ISP" },
   { key: "error", label: "Error" },
 ];
 
@@ -135,7 +126,7 @@ const IpChecker = () => {
         ...r,
         provider: PROVIDER_LABELS[r._provider ?? provider] ?? (r._provider ?? provider),
         detection_score: getDetectionScore(r, provider).display,
-        owner_isp: r.as_owner || r.isp || "",
+        as_owner: r.as_owner || "",
       })),
   });
 

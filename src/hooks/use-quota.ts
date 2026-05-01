@@ -1,10 +1,9 @@
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { formatResetTime, type QuotaInfo } from "@/lib/quota-store";
+import { formatResetTime, type QuotaInfo } from "@/quota/types";
 
 /**
- * Hook that fetches quota info from the server for a given provider.
- * Polls every 30 seconds. Shows loading state until first fetch completes.
+ * Fetches & polls per-provider quota every 30s. Shows loading until first response.
  */
 export function useQuota(providerId: string) {
   const [quota, setQuota] = useState<QuotaInfo | null>(null);
@@ -17,14 +16,10 @@ export function useQuota(providerId: string) {
         method: "GET",
       });
       if (error || !data?.quotas) return;
-
       const match = (data.quotas as QuotaInfo[]).find((q) => q.provider_id === providerId);
       if (match) setQuota(match);
-    } catch {
-      // Silently fail — keep showing last known
-    } finally {
-      setLoading(false);
-    }
+    } catch { /* keep last known */ }
+    finally { setLoading(false); }
   }, [providerId]);
 
   useEffect(() => {

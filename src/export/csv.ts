@@ -15,10 +15,7 @@ export function exportCSV(
         const val = r[h.key];
         if (val === null || val === undefined) return '""';
         const str = String(val);
-        // Force text: prefix with = to prevent Excel date interpretation for ratio patterns
-        if (/^\d+\/\d+$/.test(str)) {
-          return `="${str}"`;
-        }
+        if (/^\d+\/\d+$/.test(str)) return `="${str}"`;
         return `"${str.replace(/"/g, '""')}"`;
       })
       .join(",")

@@ -1,64 +1,28 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers":
-    "authorization, x-client-info, apikey, content-type, x-supabase-client-platform, x-supabase-client-platform-version, x-supabase-client-runtime, x-supabase-client-runtime-version",
-  "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
-};
-
-const DAILY_LIMITS: Record<string, number> = {
-  virustotal: 500,
-  abuseipdb: 1000,
-};
-
-function jsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
-}
-
-/** Check if updated_at belongs to a previous UTC day */
-function needsReset(updatedAt: string): boolean {
-  const todayUTC = new Date().toISOString().split("T")[0];
-  const storedDate = new Date(updatedAt).toISOString().split("T")[0];
-  return storedDate !== todayUTC;
-}
+import { handleOptions, jsonResponse } from "../_shared/cors.ts";
+import { getSupabaseAdmin, needsReset, DAILY_LIMITS } from "../_shared/quota.ts";
 
 serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  const opts = handleOptions(req);
+  if (opts) return opts;
 
   try {
-    const db = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
-
+    const db = getSupabaseAdmin();
     const url = new URL(req.url);
     const providerId = url.searchParams.get("provider");
 
     let query = db.from("api_quotas").select("provider_id, rate_limit, remaining, reset_epoch, updated_at");
-    if (providerId) {
-      query = query.eq("provider_id", providerId);
-    }
+    if (providerId) query = query.eq("provider_id", providerId);
 
     const { data, error } = await query;
-
-    if (error) {
-      return jsonResponse({ error: error.message }, 500);
-    }
+    if (error) return jsonResponse({ error: error.message }, 500);
 
     const results = await Promise.all(
       (data ?? []).map(async (row) => {
         if (needsReset(row.updated_at)) {
-          const freshRemaining = DAILY_LIMITS[row.provider_id] ?? row.rate_limit;
-          // Reset in DB
+          const fresh = DAILY_LIMITS[row.provider_id] ?? row.rate_limit;
           await db.from("api_quotas").update({
-            remaining: freshRemaining,
+            remaining: fresh,
             reset_epoch: 0,
             updated_at: new Date().toISOString(),
           }).eq("provider_id", row.provider_id);
@@ -66,7 +30,7 @@ serve(async (req) => {
           return {
             provider_id: row.provider_id,
             rate_limit: row.rate_limit,
-            remaining: freshRemaining,
+            remaining: fresh,
             reset_epoch: 0,
           };
         }

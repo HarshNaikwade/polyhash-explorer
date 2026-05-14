@@ -4,7 +4,18 @@ import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { LookupActions } from "@/components/LookupActions";
 import { useLookup } from "@/hooks/use-lookup";
+import { useSeo } from "@/hooks/use-seo";
 import { PROVIDER_LABELS } from "@/api/providers";
+
+const SEO_JSONLD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "ThreatLens IP Checker",
+  applicationCategory: "SecurityApplication",
+  operatingSystem: "Web",
+  url: "https://soctool.lovable.app/ip-checker",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
 
 export interface IpResult {
   input: string;
@@ -115,6 +126,12 @@ const CSV_HEADERS = [
 ];
 
 const IpChecker = () => {
+  useSeo({
+    title: "IP Address Reputation Lookup — ThreatLens",
+    description: "Bulk IP reputation lookups via VirusTotal and AbuseIPDB. Get detection scores, country, owner, and export as CSV.",
+    path: "/ip-checker",
+    jsonLd: SEO_JSONLD,
+  });
   const lookup = useLookup<IpResult>({
     type: "ip",
     storageKey: "ipLookupResults",
@@ -132,14 +149,17 @@ const IpChecker = () => {
 
   return (
     <div className="space-y-4">
-      <CommandBar
-        type="ip"
-        placeholder={"Paste IPs — one per line\n8.8.8.8\n1.1.1.1\n185.220.101.1"}
-        provider={lookup.provider}
-        onProviderChange={lookup.setProvider}
-        onValuesChange={lookup.setAllValues}
-        providerLocked={lookup.loading}
-      />
+      <section aria-labelledby="ip-input-heading">
+        <h2 id="ip-input-heading" className="sr-only">IP address input</h2>
+        <CommandBar
+          type="ip"
+          placeholder={"Paste IPs — one per line\n8.8.8.8\n1.1.1.1\n185.220.101.1"}
+          provider={lookup.provider}
+          onProviderChange={lookup.setProvider}
+          onValuesChange={lookup.setAllValues}
+          providerLocked={lookup.loading}
+        />
+      </section>
 
       <LookupActions
         loading={lookup.loading}
@@ -162,7 +182,10 @@ const IpChecker = () => {
       )}
       {lookup.quotaExceeded && <QuotaWarning />}
       {lookup.results.length > 0 && (
-        <ResultsTable results={lookup.results} columns={getColumns(lookup.provider)} />
+        <section aria-labelledby="ip-results-heading">
+          <h2 id="ip-results-heading" className="sr-only">IP lookup results</h2>
+          <ResultsTable results={lookup.results} columns={getColumns(lookup.provider)} />
+        </section>
       )}
     </div>
   );

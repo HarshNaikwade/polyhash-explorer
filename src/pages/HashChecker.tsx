@@ -115,7 +115,12 @@ const HashChecker = () => {
         />
       )}
       {lookup.quotaExceeded && <QuotaWarning />}
-      {lookup.results.length > 0 && <ResultsTable results={lookup.results} columns={COLUMNS} />}
+      {lookup.results.length > 0 && (
+        <section aria-labelledby="hash-results-heading">
+          <h2 id="hash-results-heading" className="sr-only">Hash lookup results</h2>
+          <ResultsTable results={lookup.results} columns={COLUMNS} />
+        </section>
+      )}
     </div>
   );
 };

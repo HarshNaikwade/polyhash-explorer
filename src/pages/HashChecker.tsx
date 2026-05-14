@@ -4,6 +4,17 @@ import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { LookupActions } from "@/components/LookupActions";
 import { useLookup } from "@/hooks/use-lookup";
+import { useSeo } from "@/hooks/use-seo";
+
+const SEO_JSONLD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "ThreatLens Hash Checker",
+  applicationCategory: "SecurityApplication",
+  operatingSystem: "Web",
+  url: "https://soctool.lovable.app/hash-checker",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
 
 export interface HashResult {
   input: string;
@@ -49,6 +60,12 @@ const CSV_HEADERS = [
 ];
 
 const HashChecker = () => {
+  useSeo({
+    title: "Hash Reputation Lookup — ThreatLens",
+    description: "Bulk MD5, SHA-1, and SHA-256 file hash reputation lookups via VirusTotal. Paste hashes and export results as CSV.",
+    path: "/hash-checker",
+    jsonLd: SEO_JSONLD,
+  });
   const lookup = useLookup<HashResult>({
     type: "hash",
     storageKey: "hashLookupProgress",
@@ -63,14 +80,17 @@ const HashChecker = () => {
 
   return (
     <div className="space-y-4">
-      <CommandBar
-        type="hash"
-        placeholder={"Paste hashes — one per line, comma, or semicolon separated\ne4d909c290d0fb1ca068ffaddf22cbd0\n5d41402abc4b2a76b9719d911017c592"}
-        provider={lookup.provider}
-        onProviderChange={lookup.setProvider}
-        onValuesChange={lookup.setAllValues}
-        providerLocked={lookup.loading}
-      />
+      <section aria-labelledby="hash-input-heading">
+        <h2 id="hash-input-heading" className="sr-only">Hash input</h2>
+        <CommandBar
+          type="hash"
+          placeholder={"Paste hashes — one per line, comma, or semicolon separated\ne4d909c290d0fb1ca068ffaddf22cbd0\n5d41402abc4b2a76b9719d911017c592"}
+          provider={lookup.provider}
+          onProviderChange={lookup.setProvider}
+          onValuesChange={lookup.setAllValues}
+          providerLocked={lookup.loading}
+        />
+      </section>
 
       <LookupActions
         loading={lookup.loading}

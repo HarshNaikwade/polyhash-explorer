@@ -4,6 +4,17 @@ import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { LookupActions } from "@/components/LookupActions";
 import { useLookup } from "@/hooks/use-lookup";
+import { useSeo } from "@/hooks/use-seo";
+
+const SEO_JSONLD = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: "ThreatLens URL Checker",
+  applicationCategory: "SecurityApplication",
+  operatingSystem: "Web",
+  url: "https://soctool.lovable.app/url-checker",
+  offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+};
 
 export interface UrlResult {
   input: string;
@@ -43,6 +54,12 @@ const CSV_HEADERS = [
 ];
 
 const UrlChecker = () => {
+  useSeo({
+    title: "URL Reputation Lookup — ThreatLens",
+    description: "Bulk URL reputation lookups via VirusTotal. Inspect detection scores, categories, and reputation, then export as CSV.",
+    path: "/url-checker",
+    jsonLd: SEO_JSONLD,
+  });
   const lookup = useLookup<UrlResult>({
     type: "url",
     storageKey: "urlLookupResults",
@@ -53,14 +70,17 @@ const UrlChecker = () => {
 
   return (
     <div className="space-y-4">
-      <CommandBar
-        type="url"
-        placeholder={"Paste URLs — one per line\nhttps://example.com\nhttp://malicious-site.xyz"}
-        provider={lookup.provider}
-        onProviderChange={lookup.setProvider}
-        onValuesChange={lookup.setAllValues}
-        providerLocked={lookup.loading}
-      />
+      <section aria-labelledby="url-input-heading">
+        <h2 id="url-input-heading" className="sr-only">URL input</h2>
+        <CommandBar
+          type="url"
+          placeholder={"Paste URLs — one per line\nhttps://example.com\nhttp://malicious-site.xyz"}
+          provider={lookup.provider}
+          onProviderChange={lookup.setProvider}
+          onValuesChange={lookup.setAllValues}
+          providerLocked={lookup.loading}
+        />
+      </section>
 
       <LookupActions
         loading={lookup.loading}
@@ -82,7 +102,12 @@ const UrlChecker = () => {
         />
       )}
       {lookup.quotaExceeded && <QuotaWarning />}
-      {lookup.results.length > 0 && <ResultsTable results={lookup.results} columns={COLUMNS} />}
+      {lookup.results.length > 0 && (
+        <section aria-labelledby="url-results-heading">
+          <h2 id="url-results-heading" className="sr-only">URL lookup results</h2>
+          <ResultsTable results={lookup.results} columns={COLUMNS} />
+        </section>
+      )}
     </div>
   );
 };

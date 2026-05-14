@@ -25,7 +25,7 @@ const Index = () => {
           <div className="inline-flex items-center gap-3 mb-2">
             <img src={logo} alt="ThreatLens logo" className="w-7 h-7 sm:w-8 sm:h-8 rounded-md" />
             <h1 className="text-2xl sm:text-3xl font-bold font-display tracking-tight text-foreground glow-text">
-              ThreatLens
+              ThreatLens — Bulk Threat Intelligence Lookups
             </h1>
           </div>
           <p className="text-muted-foreground font-mono text-xs tracking-wide">

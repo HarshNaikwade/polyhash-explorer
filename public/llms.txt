@@ -1,0 +1,10 @@
+# ThreatLens
+
+> Bulk threat intelligence lookups for hashes, IPs, URLs, and domains. Query VirusTotal and AbuseIPDB and export results as CSV.
+
+## Pages
+
+- [Hash Checker](/hash-checker): Bulk MD5/SHA-1/SHA-256 file hash reputation lookups via VirusTotal.
+- [IP Checker](/ip-checker): Bulk IP reputation lookups via VirusTotal and AbuseIPDB with detection scores and owner info.
+- [URL Checker](/url-checker): Bulk URL reputation, category, and detection lookups via VirusTotal.
+- [Domain Checker](/domain-checker): Bulk domain reputation, category, and detection lookups via VirusTotal.

@@ -38,12 +38,36 @@ export type Database = {
         }
         Relationships: []
       }
+      lookup_cache: {
+        Row: {
+          fetched_at: string
+          indicator: string
+          lookup_type: string
+          provider_id: string
+          result: Json
+        }
+        Insert: {
+          fetched_at?: string
+          indicator: string
+          lookup_type: string
+          provider_id: string
+          result: Json
+        }
+        Update: {
+          fetched_at?: string
+          indicator?: string
+          lookup_type?: string
+          provider_id?: string
+          result?: Json
+        }
+        Relationships: []
+      }
     }
     Views: {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      decrement_quota: { Args: { p_provider_id: string }; Returns: undefined }
     }
     Enums: {
       [_ in never]: never

@@ -1,7 +1,10 @@
-import { useState, useCallback, useRef } from "react";
-import { ChevronDown, Plus } from "lucide-react";
+import { useState, useCallback, useEffect, useRef } from "react";
+import { ChevronDown, KeyRound, Plus } from "lucide-react";
+import { toast } from "sonner";
 import { getProvidersForType, type LookupType } from "@/api/providers";
 import { useQuota } from "@/hooks/use-quota";
+import { getByokKey, setByokKey, clearByokKey } from "@/lib/byok";
+import { refang } from "@/lookup/indicator-utils";
 import {
   Tooltip,
   TooltipContent,
@@ -35,12 +38,39 @@ export const CommandBar = ({
 }: CommandBarProps) => {
   const [text, setText] = useState("");
   const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [keyPanelOpen, setKeyPanelOpen] = useState(false);
+  const [keyDraft, setKeyDraft] = useState("");
+  const [byokActive, setByokActive] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const providers = getProvidersForType(type);
   const currentProvider = providers.find((p) => p.id === provider) ?? providers[0];
   const hasMultipleProviders = providers.length > 1;
-  const { loading: quotaLoading, limit, remaining, resetEpoch, resetTimeFormatted } = useQuota(provider);
+  const { loading: quotaLoading, tracked, limit, remaining, resetTimeFormatted } = useQuota(provider);
+
+  useEffect(() => {
+    setByokActive(!!getByokKey(provider));
+    setKeyPanelOpen(false);
+    setKeyDraft("");
+  }, [provider]);
+
+  const saveByokKey = useCallback(() => {
+    const key = keyDraft.trim();
+    if (!key) return;
+    setByokKey(provider, key);
+    setByokActive(true);
+    setKeyDraft("");
+    setKeyPanelOpen(false);
+    toast.success(`${currentProvider?.name} key saved — lookups now use your key`);
+  }, [keyDraft, provider, currentProvider?.name]);
+
+  const removeByokKey = useCallback(() => {
+    clearByokKey(provider);
+    setByokActive(false);
+    setKeyDraft("");
+    setKeyPanelOpen(false);
+    toast.success(`${currentProvider?.name} key removed — back to the shared quota`);
+  }, [provider, currentProvider?.name]);
 
   const parse = useCallback(
     (value: string) => {
@@ -48,7 +78,7 @@ export const CommandBar = ({
       setText(sanitized);
       const lines = sanitized
         .split(/[\n,;]+/)
-        .map((l) => l.trim())
+        .map((l) => refang(l.trim()))
         .filter((l) => l.length > 0);
       onValuesChange(lines);
     },
@@ -61,11 +91,16 @@ export const CommandBar = ({
       if (!file) return;
       // Limit file size to 2MB
       if (file.size > 2 * 1024 * 1024) {
+        toast.error("File too large — the limit is 2 MB");
+        e.target.value = "";
         return;
       }
       const reader = new FileReader();
       reader.onload = () => {
         if (typeof reader.result === "string") parse(reader.result);
+      };
+      reader.onerror = () => {
+        toast.error("Could not read the file");
       };
       reader.readAsText(file);
       e.target.value = "";
@@ -191,6 +226,20 @@ export const CommandBar = ({
           <div className="border-t border-border/30 px-3 py-2 text-center">
             {quotaLoading ? (
               <p className="font-mono text-[10px] text-muted-foreground/50 leading-tight">Loading…</p>
+            ) : byokActive ? (
+              <>
+                <p className="font-mono text-[10px] text-accent leading-tight">Your API key</p>
+                <p className="font-mono text-[9px] text-muted-foreground/50 mt-0.5 leading-tight">
+                  Shared quota bypassed
+                </p>
+              </>
+            ) : !tracked ? (
+              <>
+                <p className="font-mono text-[10px] text-muted-foreground leading-tight">Free API</p>
+                <p className="font-mono text-[9px] text-muted-foreground/50 mt-0.5 leading-tight">
+                  No key needed
+                </p>
+              </>
             ) : (
               <>
                 <p className="font-mono text-[10px] text-muted-foreground leading-tight">
@@ -205,8 +254,55 @@ export const CommandBar = ({
               </>
             )}
           </div>
+
+          {/* Bring-your-own-key toggle */}
+          {currentProvider?.requiresKey && (
+            <button
+              type="button"
+              onClick={() => setKeyPanelOpen((o) => !o)}
+              className="border-t border-border/30 px-3 py-1.5 font-mono text-[9px] inline-flex items-center justify-center gap-1 text-muted-foreground/70 hover:text-primary transition-colors"
+              aria-expanded={keyPanelOpen}
+              aria-label={byokActive ? "Manage your API key" : "Use your own API key"}
+            >
+              <KeyRound className="h-2.5 w-2.5" aria-hidden />
+              {byokActive ? "Your key ✓" : "Use own key"}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Bring-your-own-key panel */}
+      {keyPanelOpen && currentProvider?.requiresKey && (
+        <div className="border-t border-border/30 px-3 py-2.5 flex flex-col sm:flex-row gap-2 sm:items-center">
+          <input
+            type="password"
+            value={keyDraft}
+            onChange={(e) => setKeyDraft(e.target.value)}
+            placeholder={`Paste your ${currentProvider?.name} API key — stored only in this browser`}
+            autoComplete="off"
+            className="flex-1 min-w-0 rounded-lg border border-border/40 bg-transparent px-3 py-1.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/40 focus:outline-none focus:border-primary/50"
+          />
+          <div className="flex gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={saveByokKey}
+              disabled={!keyDraft.trim()}
+              className="px-3 py-1.5 rounded-lg font-mono text-xs font-semibold bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-40 transition-all"
+            >
+              Save
+            </button>
+            {byokActive && (
+              <button
+                type="button"
+                onClick={removeByokKey}
+                className="px-3 py-1.5 rounded-lg font-mono text-xs font-semibold glass !border-destructive/40 text-destructive hover:!bg-destructive/10 transition-all"
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

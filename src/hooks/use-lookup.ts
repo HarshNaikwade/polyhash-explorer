@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { startLookup, stopLookup } from "@/lookup/queue";
 import { exportCSV } from "@/export/csv";
 import { getProvider, type LookupType } from "@/api/providers";
+import { getByokKey } from "@/lib/byok";
 
 interface UseLookupOptions<T> {
   type: LookupType;
@@ -11,6 +12,10 @@ interface UseLookupOptions<T> {
   csvFilename: string;
   csvTransform?: (results: T[], provider: string) => Record<string, any>[];
   csvFilter?: (results: T[], filterState: boolean) => T[];
+  /** Extra request-body fields sent with every lookup (e.g. allowSubmit). */
+  requestExtras?: Record<string, unknown>;
+  /** Returns an immediate local result for values that shouldn't hit the API (e.g. private IPs). */
+  preFilter?: (value: string) => T | null;
 }
 
 export function useLookup<T extends { input: string; error: string | null; _provider?: string }>({
@@ -21,6 +26,8 @@ export function useLookup<T extends { input: string; error: string | null; _prov
   csvFilename,
   csvTransform,
   csvFilter,
+  requestExtras,
+  preFilter,
 }: UseLookupOptions<T>) {
   const [allValues, setAllValues] = useState<string[]>([]);
   const [provider, setProvider] = useState(defaultProvider);
@@ -73,12 +80,24 @@ export function useLookup<T extends { input: string; error: string | null; _prov
   }, []);
 
   const runLookup = useCallback(
-    (valuesToProcess: string[], totalForProgress: number, alreadyComplete: number, providerId: string) => {
+    (
+      valuesToProcess: string[],
+      totalForProgress: number,
+      alreadyComplete: number,
+      providerId: string,
+      extras?: Record<string, unknown>
+    ) => {
       const prov = getProvider(providerId);
       if (!prov) {
         setLoading(false);
         return;
       }
+      // BYOK: the user's own key (if saved for this provider) rides along with every request
+      const byokKey = prov.requiresKey ? getByokKey(providerId) : null;
+      const mergedExtras = {
+        ...(extras ?? {}),
+        ...(byokKey ? { userApiKey: byokKey } : {}),
+      };
       startLookup<T>({
         type,
         values: valuesToProcess,
@@ -86,6 +105,8 @@ export function useLookup<T extends { input: string; error: string | null; _prov
         edgeFunction: prov.edgeFunction,
         providerId,
         rateLimited: prov.rateLimited,
+        extras: mergedExtras,
+        preFilter,
         callbacks: {
           onProgress: (completed, _total, res) => {
             if (!mountedRef.current) return;
@@ -105,7 +126,7 @@ export function useLookup<T extends { input: string; error: string | null; _prov
         },
       });
     },
-    [type, storageKey, mergeResults]
+    [type, storageKey, mergeResults, preFilter]
   );
 
   // Resume on mount (uses persisted providerId, not the current default)
@@ -124,7 +145,7 @@ export function useLookup<T extends { input: string; error: string | null; _prov
       setProvider(resumeProvider);
       setLoading(true);
       setProgress({ completed: state.completed?.length ?? 0, total });
-      runLookup(state.pending, total, state.completed?.length ?? 0, resumeProvider);
+      runLookup(state.pending, total, state.completed?.length ?? 0, resumeProvider, state.extras);
     } catch { /* ignore */ }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -141,11 +162,11 @@ export function useLookup<T extends { input: string; error: string | null; _prov
     setProgress({ completed: alreadyDone, total: unique.length });
     localStorage.removeItem(storageKey);
 
-    runLookup(remaining, unique.length, alreadyDone, provider);
-  }, [allValues, resultsMap, storageKey, runLookup, provider]);
+    runLookup(remaining, unique.length, alreadyDone, provider, requestExtras);
+  }, [allValues, resultsMap, storageKey, runLookup, provider, requestExtras]);
 
   const handleStop = useCallback(() => {
-    stopLookup();
+    stopLookup(storageKey);
     setLoading(false);
     localStorage.removeItem(storageKey);
   }, [storageKey]);

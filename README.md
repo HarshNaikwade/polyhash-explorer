@@ -5,7 +5,11 @@ A production-grade Security Operations Center (SOC) tool for bulk threat intelli
 ## Features
 
 - **Multi-type lookups**: Hash (MD5/SHA-1/SHA-256), IP address, URL, and domain analysis
-- **Multi-provider support**: VirusTotal and AbuseIPDB with a pluggable provider registry
+- **Multi-provider support**: VirusTotal, AbuseIPDB, AlienVault OTX, MalwareBazaar, URLhaus, GreyNoise, CIRCL Hashlookup, and Shodan InternetDB via a pluggable provider registry
+- **Shared server-side cache**: results are cached in Postgres, so one provider API call serves every user until the TTL expires (7 days for hashes, 24h for live infrastructure)
+- **Bring your own key (BYOK)**: paste your own API key per provider — stored only in your browser, bypasses the shared quota
+- **Defang-aware input**: `hxxps://evil[.]com` and `1.2.3[.]4` are refanged automatically
+- **Private-IP detection**: RFC1918/reserved addresses are skipped locally, never wasting API quota
 - **Bulk processing**: Paste hundreds of indicators at once, or upload TXT/CSV files
 - **Smart queue engine**: Batches of 4 with 60s delays to respect free-tier API quotas
 - **Resume support**: Interrupted lookups resume automatically from localStorage
@@ -34,11 +38,18 @@ A production-grade Security Operations Center (SOC) tool for bulk threat intelli
 ```
 src/
 ├── hooks/
-│   └── use-lookup.ts         # Shared lookup orchestration hook (all 4 pages use this)
+│   ├── use-lookup.ts         # Shared lookup orchestration hook (all 4 pages use this)
+│   └── use-quota.ts          # Per-provider quota polling
+├── api/
+│   ├── lookup-client.ts      # Edge-function client with retry-on-transient-error
+│   └── providers.ts          # Provider registry (VirusTotal, AbuseIPDB)
+├── lookup/
+│   ├── queue.ts              # Queue engine: batching, rate-limit backoff, resume
+│   ├── cache.ts              # 24h localStorage result cache (success-only)
+│   └── persistence.ts        # In-flight queue state for resume on reload
+├── export/
+│   └── csv.ts                # CSV generation with Excel-safe, injection-safe formatting
 ├── lib/
-│   ├── lookup-queue.ts       # Queue engine: batching, caching, retry, resume
-│   ├── providers.ts          # Provider registry (VirusTotal, AbuseIPDB)
-│   ├── csv-export.ts         # CSV generation with Excel-safe formatting
 │   └── utils.ts              # Tailwind merge utility
 ├── components/
 │   ├── CommandBar.tsx         # Unified input: textarea + file upload + provider selector
@@ -58,43 +69,61 @@ src/
 
 supabase/functions/
 ├── lookup-hashes/index.ts     # VirusTotal API proxy (hash, IP, URL, domain)
-└── lookup-abuseipdb/index.ts  # AbuseIPDB API proxy (IP only)
+├── lookup-abuseipdb/index.ts  # AbuseIPDB API proxy (IP only)
+├── get-quota/index.ts         # Read-only quota reporting for the UI
+└── _shared/                   # CORS, quota tracking, VT parsers, input validation
 ```
 
 ## API Providers
 
-### VirusTotal v3
-- **Endpoint**: `https://www.virustotal.com/api/v3/`
-- **Lookup types**: Hash, IP, URL, Domain
-- **Free tier**: 4 requests/minute, 500 requests/day
-- **Secret**: `VIRUSTOTAL_API_KEY` (stored as backend secret)
+| Provider | Types | Key | Secret | Free tier |
+|----------|-------|-----|--------|-----------|
+| **VirusTotal v3** | hash, IP, URL, domain | required | `VIRUSTOTAL_API_KEY` | 4 req/min, 500/day |
+| **AbuseIPDB v2** | IP | required | `ABUSEIPDB_API_KEY` | 1,000 checks/day |
+| **AlienVault OTX** | hash, IP, URL, domain | required (free) | `OTX_API_KEY` | generous |
+| **MalwareBazaar** (abuse.ch) | hash | required (free) | `ABUSECH_API_KEY` | fair use |
+| **URLhaus** (abuse.ch) | URL, domain | required (free) | `ABUSECH_API_KEY` (shared) | fair use |
+| **GreyNoise Community** | IP | optional | `GREYNOISE_API_KEY` | ~50 lookups/week |
+| **CIRCL Hashlookup** | hash (known-**good**) | none | — | unlimited |
+| **Shodan InternetDB** | IP (exposure) | none | — | fair use |
 
-### AbuseIPDB v2
-- **Endpoint**: `https://api.abuseipdb.com/api/v2/check`
-- **Lookup types**: IP only
-- **Free tier**: 1,000 checks/day
-- **Secret**: `ABUSEIPDB_API_KEY` (stored as backend secret)
+- MalwareBazaar and URLhaus share one **abuse.ch Auth-Key** — get it free at [auth.abuse.ch](https://auth.abuse.ch/).
+- CIRCL Hashlookup answers "is this a known legitimate file?" (NSRL et al.) — the perfect complement to VirusTotal's known-bad verdicts.
+- Shodan InternetDB reports open ports, CVEs, and tags per IP with no key at all.
+
+### Bring your own key (BYOK)
+
+Every keyed provider has a **"Use own key"** toggle under its quota display. The key is stored **only in your browser's localStorage**, forwarded per-request through the edge function to the provider, never persisted server-side — and your lookups stop counting against the shared quota.
+
+### Shared result cache
+
+Every successful lookup is cached in Postgres (`lookup_cache` table): hash results for 7 days, IP/URL/domain results for 24 hours. Any user's lookup of an indicator serves all subsequent users free of quota until the TTL expires.
 
 ## Queue Engine Details
 
-The `lookup-queue.ts` module handles all API interactions:
+The `src/lookup/queue.ts` module handles all API interactions:
 
 1. **Deduplication**: Input list is deduplicated before API calls
-2. **Cache check**: 24-hour localStorage cache avoids redundant requests
+2. **Cache check**: 24-hour localStorage cache avoids redundant requests (successful results only, so failures can be retried)
 3. **Batch processing**: 4 items per batch, 60-second delay between batches
-4. **Retry logic**: Failed requests retry 3 times with 10-second delays
-5. **Persistence**: Queue state saved to localStorage for resume on page reload
-6. **Quota handling**: Stops gracefully on `QUOTA_EXCEEDED` responses
+4. **Retry logic**: Transient failures retry twice with 5-second delays
+5. **Persistence**: Items stay pending until they succeed, and queue state is saved to localStorage — interrupted runs resume on reload without losing in-flight indicators
+6. **Quota handling**: Per-minute rate limits (`RATE_LIMITED`) back off and retry; daily quota exhaustion (`QUOTA_EXCEEDED`) stops gracefully and keeps the queue for later resume
 7. **Abort support**: User can stop lookups mid-batch
+8. **Per-page runners**: Each lookup page has its own queue runner, so runs on different pages don't interfere
 
 ## Security
 
 - API keys stored as backend secrets, never exposed to the client
 - All API calls proxied through edge functions
-- Input length capped at 500KB to prevent abuse
+- BYOK keys live only in the user's browser localStorage; they transit the edge function per-request and are never logged or stored server-side
+- Server-side input validation: indicators are format-checked (hash/IP/URL/domain) and URL-encoded before reaching any provider API — no raw input in request paths
+- URL submission to VirusTotal is **opt-in**: unknown URLs are only submitted for scanning (and thereby made publicly visible on VirusTotal) when the user enables the checkbox
+- Quota decrements are atomic in Postgres (`decrement_quota` function, service-role only)
+- Input length capped at 500KB client-side and 2KB per indicator server-side
 - File uploads limited to 2MB
 - No `eval()`, no `dangerouslySetInnerHTML`, no dynamic code execution
-- CSV export sanitizes output to prevent formula injection
+- CSV export prevents both Excel date coercion of ratios and formula injection (`=`, `+`, `-`, `@` prefixes are neutralized)
 
 ## Running Locally
 
@@ -128,6 +157,11 @@ Edge functions also require these **Supabase secrets** (set via `supabase secret
 |--------|-------------|
 | `VIRUSTOTAL_API_KEY` | VirusTotal API v3 key — get one free at [virustotal.com](https://www.virustotal.com/) |
 | `ABUSEIPDB_API_KEY` | AbuseIPDB API v2 key — get one free at [abuseipdb.com](https://www.abuseipdb.com/) |
+| `OTX_API_KEY` | AlienVault OTX key — free at [otx.alienvault.com](https://otx.alienvault.com/) |
+| `ABUSECH_API_KEY` | abuse.ch Auth-Key for MalwareBazaar + URLhaus — free at [auth.abuse.ch](https://auth.abuse.ch/) |
+| `GREYNOISE_API_KEY` | GreyNoise Community key (optional — works unauthenticated at lower limits) — [greynoise.io](https://www.greynoise.io/) |
+
+CIRCL Hashlookup and Shodan InternetDB need no secrets.
 
 ### Installation
 
@@ -182,7 +216,7 @@ The build output is in the `dist/` folder. Deploy it to any static hosting provi
 - **Netlify**: Drag-and-drop `dist/` folder or use `netlify deploy --prod --dir=dist`
 - **VPS / self-hosted**: Serve `dist/` with Nginx, Caddy, or any static file server
 
-> **Note**: Edge functions must be deployed to a Supabase project. Run `supabase functions deploy` to push them to your hosted Supabase instance.
+> **Note**: Edge functions must be deployed to a Supabase project. Run `supabase functions deploy` to push them to your hosted Supabase instance, and `supabase db push` to apply the SQL migrations (including the `decrement_quota` function the quota tracking relies on).
 
 ## Recreation Prompt
 

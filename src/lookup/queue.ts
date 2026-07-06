@@ -1,10 +1,12 @@
 import { callLookup } from "@/api/lookup-client";
-import { readCache, writeCache } from "./cache";
+import { ResultCache } from "./cache";
 import { clearQueue, loadQueue, saveQueue, type QueueState } from "./persistence";
 
 const VT_BATCH_SIZE = 4;
 const VT_BATCH_DELAY_MS = 60_000;
 const ABUSEIPDB_CONCURRENCY = 8;
+/** Consecutive per-minute rate-limit backoffs before giving up on the run. */
+const MAX_RATE_LIMIT_WAITS = 3;
 
 export interface LookupCallbacks<T> {
   onProgress: (completed: number, total: number, results: T[]) => void;
@@ -19,6 +21,10 @@ export interface StartOptions<T> {
   edgeFunction: string;
   providerId: string;
   rateLimited: boolean;
+  /** Extra request-body fields forwarded to the edge function (e.g. allowSubmit). */
+  extras?: Record<string, unknown>;
+  /** Returns an immediate local result for values that shouldn't hit the API (e.g. private IPs). */
+  preFilter?: (value: string) => T | null;
   callbacks: LookupCallbacks<T>;
 }
 
@@ -57,7 +63,7 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
     const signal = this.controller.signal;
 
     const { type, values, storageKey, edgeFunction, providerId, rateLimited, callbacks } = opts;
-    const cache = readCache<T>(storageKey, edgeFunction);
+    const cache = new ResultCache<T>(storageKey, edgeFunction);
     const unique = [...new Set(values.map((v) => v.trim()).filter(Boolean))];
 
     // Resume if pending state exists for the same provider; otherwise rebuild fresh state
@@ -69,6 +75,12 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
       const pending: string[] = [];
       const results: Record<string, T> = {};
       for (const v of unique) {
+        const pre = opts.preFilter?.(v);
+        if (pre) {
+          completed.push(v);
+          results[v] = { ...pre, _provider: providerId } as T;
+          continue;
+        }
         const cached = cache.get(v);
         if (cached) {
           completed.push(v);
@@ -77,21 +89,26 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
           pending.push(v);
         }
       }
-      state = { completed, pending, results, providerId };
+      state = { completed, pending, results, providerId, extras: opts.extras };
       saveQueue(storageKey, state);
     }
 
+    const extras = state!.extras ?? opts.extras;
     const originalForOrder = canResume ? [...state!.completed, ...state!.pending] : unique;
     const total = state!.completed.length + state!.pending.length;
     callbacks.onProgress(state!.completed.length, total, this.orderedResults(state!, originalForOrder));
 
     let quotaExceeded = false;
 
+    // Items stay in `pending` until they succeed, so an interrupted run
+    // (tab close, quota wall) resumes without losing in-flight indicators.
     const handleResult = (item: string, result: any) => {
+      const idx = state!.pending.indexOf(item);
+      if (idx >= 0) state!.pending.splice(idx, 1);
       const tagged = { ...result, _provider: providerId } as T;
       state!.completed.push(item);
       state!.results[item] = tagged;
-      writeCache(storageKey, edgeFunction, item, result);
+      cache.set(item, result);
       saveQueue(storageKey, state!);
       callbacks.onProgress(state!.completed.length, total, this.orderedResults(state!, originalForOrder));
     };
@@ -99,19 +116,28 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
     try {
       if (rateLimited) {
         // VirusTotal: batches of 4, 60s gap between batches
+        let rateLimitWaits = 0;
+
         while (state!.pending.length > 0 && !quotaExceeded) {
           if (signal.aborted) { clearQueue(storageKey); return; }
 
-          const batch = state!.pending.splice(0, VT_BATCH_SIZE);
+          const batch = state!.pending.slice(0, VT_BATCH_SIZE);
 
           for (const item of batch) {
             if (signal.aborted) { clearQueue(storageKey); return; }
-            const result = await callLookup({ edgeFunction, type, value: item, signal });
+            const result = await callLookup({ edgeFunction, type, value: item, signal, extras });
             if (result.error === "QUOTA_EXCEEDED") {
               quotaExceeded = true;
-              state!.pending.unshift(...batch.slice(batch.indexOf(item) + 1));
               break;
             }
+            if (result.error === "RATE_LIMITED") {
+              // Per-minute limit hit (e.g. another user is running lookups):
+              // leave the item pending, wait a window, and try again.
+              rateLimitWaits++;
+              if (rateLimitWaits >= MAX_RATE_LIMIT_WAITS) quotaExceeded = true;
+              break;
+            }
+            rateLimitWaits = 0;
             handleResult(item, result);
           }
 
@@ -120,19 +146,15 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
         }
       } else {
         // AbuseIPDB & others: pool of N concurrent requests
-        const queue = state!.pending.slice();
-        state!.pending = queue; 
+        const queue = [...state!.pending];
 
         const worker = async () => {
           while (true) {
             if (signal.aborted || quotaExceeded) return;
             const item = queue.shift();
             if (item === undefined) return;
-            
-            const idx = state!.pending.indexOf(item);
-            if (idx >= 0) state!.pending.splice(idx, 1);
 
-            const result = await callLookup({ edgeFunction, type, value: item, signal });
+            const result = await callLookup({ edgeFunction, type, value: item, signal, extras });
             if (signal.aborted) return;
             if (result.error === "QUOTA_EXCEEDED") {
               quotaExceeded = true;
@@ -159,19 +181,27 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
 
     if (signal.aborted) { clearQueue(storageKey); return; }
 
-    clearQueue(storageKey);
+    // Keep the queue when the quota wall was hit so tomorrow's visit resumes it.
+    if (!quotaExceeded) clearQueue(storageKey);
     callbacks.onComplete(this.orderedResults(state!, originalForOrder), quotaExceeded);
   }
 }
 
-const runner = new LookupRunner<any>();
+// One runner per storage key: pages run independently (a hash run no longer
+// aborts an IP run), while restarting the same page replaces its own run.
+const runners = new Map<string, LookupRunner<any>>();
 
 export function startLookup<T extends { input: string; error?: string | null }>(
   opts: StartOptions<T>
 ) {
+  let runner = runners.get(opts.storageKey);
+  if (!runner) {
+    runner = new LookupRunner<any>();
+    runners.set(opts.storageKey, runner);
+  }
   return runner.start(opts as any);
 }
 
-export function stopLookup() {
-  runner.stop();
+export function stopLookup(storageKey: string) {
+  runners.get(storageKey)?.stop();
 }

@@ -3,8 +3,10 @@ import { ResultsTable, type ColumnDef } from "@/components/ResultsTable";
 import { QuotaWarning } from "@/components/QuotaWarning";
 import { ProgressBar } from "@/components/ProgressBar";
 import { LookupActions } from "@/components/LookupActions";
+import { ProviderBadge } from "@/components/ProviderBadge";
 import { useLookup } from "@/hooks/use-lookup";
 import { useSeo } from "@/hooks/use-seo";
+import { PROVIDER_LABELS } from "@/api/providers";
 
 const SEO_JSONLD = {
   "@context": "https://schema.org",
@@ -26,43 +28,118 @@ export interface HashResult {
   suspicious: number | null;
   total_engines: number | null;
   detection_ratio: string | null;
+  /* MalwareBazaar */
+  signature?: string | null;
+  first_seen?: string | null;
+  tags?: string | null;
+  /* CIRCL hashlookup */
+  known_good?: boolean;
+  trust?: number | null;
+  source?: string | null;
+  /* AlienVault OTX */
+  pulse_count?: number | null;
+  categories?: string | null;
   error: string | null;
+  _provider?: string;
 }
 
-const COLUMNS: ColumnDef[] = [
-  { key: "input", label: "Input Hash" },
-  { key: "md5", label: "MD5" },
-  { key: "sha1", label: "SHA-1" },
-  { key: "sha256", label: "SHA-256" },
-  { key: "file_name", label: "File / Program", fallback: "Unknown" },
-  {
-    key: "detection_ratio",
-    label: "Detection",
-    render: (val, row) =>
-      val ? (
-        <span className={(row.malicious ?? 0) + (row.suspicious ?? 0) > 0 ? "text-destructive" : "text-accent"}>
-          {val}
+function getDetection(
+  row: HashResult,
+  fallbackProvider: string
+): { display: string; severity: "bad" | "warn" | "ok" | "muted" } {
+  const providerId = row._provider ?? fallbackProvider;
+
+  if (providerId === "malwarebazaar") {
+    // Presence in MalwareBazaar means it IS malware
+    return {
+      display: row.signature ? `Malware: ${row.signature}` : "Listed as malware",
+      severity: "bad",
+    };
+  }
+
+  if (providerId === "circl") {
+    if (row.known_good) {
+      return {
+        display: row.trust != null ? `Known good (trust ${row.trust})` : "Known good",
+        severity: "ok",
+      };
+    }
+    return { display: "Not in known-good set", severity: "muted" };
+  }
+
+  if (providerId === "otx") {
+    const n = row.pulse_count ?? 0;
+    return {
+      display: `${n} pulse${n === 1 ? "" : "s"}`,
+      severity: n > 0 ? "bad" : "ok",
+    };
+  }
+
+  if (row.detection_ratio) {
+    const bad = (row.malicious ?? 0) + (row.suspicious ?? 0);
+    return { display: row.detection_ratio, severity: bad > 0 ? "bad" : "ok" };
+  }
+  return { display: "—", severity: "muted" };
+}
+
+const SEVERITY_CLASSES = {
+  bad: "text-destructive",
+  warn: "text-warning",
+  ok: "text-accent",
+  muted: "text-muted-foreground",
+} as const;
+
+function getColumns(providerId: string): ColumnDef[] {
+  return [
+    {
+      key: "input",
+      label: "Input Hash",
+      render: (val, row) => (
+        <span className="inline-flex items-center gap-2">
+          <span className="truncate">{val}</span>
+          <ProviderBadge providerId={row._provider} />
         </span>
-      ) : (
-        "—"
       ),
-  },
-];
+    },
+    { key: "md5", label: "MD5" },
+    { key: "sha1", label: "SHA-1" },
+    { key: "sha256", label: "SHA-256" },
+    { key: "file_name", label: "File / Program", fallback: "Unknown" },
+    {
+      key: "detection_ratio",
+      label: "Detection",
+      render: (_val, row) => {
+        const { display, severity } = getDetection(row, providerId);
+        return <span className={SEVERITY_CLASSES[severity]}>{display}</span>;
+      },
+    },
+  ];
+}
 
 const CSV_HEADERS = [
   { key: "input", label: "Input Hash" },
+  { key: "provider", label: "Provider" },
   { key: "md5", label: "MD5" },
   { key: "sha1", label: "SHA-1" },
   { key: "sha256", label: "SHA-256" },
   { key: "file_name", label: "File / Program" },
-  { key: "detection_ratio", label: "Detection Ratio" },
+  { key: "detection", label: "Detection" },
   { key: "error", label: "Error" },
 ];
+
+/** "Malicious" per provider: VT detections, MalwareBazaar listing, or OTX pulses. */
+function isMaliciousRow(r: HashResult): boolean {
+  return (
+    (r.malicious ?? 0) + (r.suspicious ?? 0) > 0 ||
+    !!r.signature ||
+    (r.pulse_count ?? 0) > 0
+  );
+}
 
 const HashChecker = () => {
   useSeo({
     title: "Hash Reputation Lookup — ThreatLens",
-    description: "Bulk MD5, SHA-1, and SHA-256 file hash reputation lookups via VirusTotal. Paste hashes and export results as CSV.",
+    description: "Bulk MD5, SHA-1, and SHA-256 file hash reputation lookups via VirusTotal, MalwareBazaar, CIRCL Hashlookup, and AlienVault OTX. Paste hashes and export results as CSV.",
     path: "/hash-checker",
     jsonLd: SEO_JSONLD,
   });
@@ -73,9 +150,13 @@ const HashChecker = () => {
     csvHeaders: CSV_HEADERS,
     csvFilename: "hash_results.csv",
     csvFilter: (results, filterActive) =>
-      filterActive
-        ? results.filter((r) => (r.malicious ?? 0) + (r.suspicious ?? 0) > 0)
-        : results,
+      filterActive ? results.filter(isMaliciousRow) : results,
+    csvTransform: (results, provider) =>
+      results.map((r) => ({
+        ...r,
+        provider: PROVIDER_LABELS[r._provider ?? provider] ?? (r._provider ?? provider),
+        detection: getDetection(r, provider).display,
+      })),
   });
 
   return (
@@ -118,7 +199,7 @@ const HashChecker = () => {
       {lookup.results.length > 0 && (
         <section aria-labelledby="hash-results-heading">
           <h2 id="hash-results-heading" className="sr-only">Hash lookup results</h2>
-          <ResultsTable results={lookup.results} columns={COLUMNS} />
+          <ResultsTable results={lookup.results} columns={getColumns(lookup.provider)} />
         </section>
       )}
     </div>

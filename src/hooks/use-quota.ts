@@ -32,6 +32,8 @@ export function useQuota(providerId: string) {
 
   return {
     loading,
+    /** False for keyless providers (or before any data): no quota row exists. */
+    tracked: quota !== null,
     limit: quota?.rate_limit ?? 0,
     remaining: quota?.remaining ?? 0,
     resetEpoch: quota?.reset_epoch ?? 0,

@@ -15,36 +15,32 @@ serve(async (req) => {
     if (providerId) query = query.eq("provider_id", providerId);
 
     const { data, error } = await query;
-    if (error) return jsonResponse({ error: error.message }, 500);
+    if (error) {
+      console.error("get-quota query error:", error.message);
+      return jsonResponse({ error: "Internal error" }, 500);
+    }
 
-    const results = await Promise.all(
-      (data ?? []).map(async (row) => {
-        if (needsReset(row.updated_at)) {
-          const fresh = DAILY_LIMITS[row.provider_id] ?? row.rate_limit;
-          await db.from("api_quotas").update({
-            remaining: fresh,
-            reset_epoch: 0,
-            updated_at: new Date().toISOString(),
-          }).eq("provider_id", row.provider_id);
-
-          return {
+    // Read-only: report the fresh daily limit when a new UTC day has begun,
+    // but leave the actual reset write to the lookup functions.
+    const results = (data ?? []).map((row) =>
+      needsReset(row.updated_at)
+        ? {
             provider_id: row.provider_id,
             rate_limit: row.rate_limit,
-            remaining: fresh,
+            remaining: DAILY_LIMITS[row.provider_id] ?? row.rate_limit,
             reset_epoch: 0,
-          };
-        }
-        return {
-          provider_id: row.provider_id,
-          rate_limit: row.rate_limit,
-          remaining: row.remaining,
-          reset_epoch: row.reset_epoch,
-        };
-      })
+          }
+        : {
+            provider_id: row.provider_id,
+            rate_limit: row.rate_limit,
+            remaining: row.remaining,
+            reset_epoch: row.reset_epoch,
+          }
     );
 
     return jsonResponse({ quotas: results });
   } catch (e) {
-    return jsonResponse({ error: String(e) }, 500);
+    console.error("get-quota error:", e);
+    return jsonResponse({ error: "Internal error" }, 500);
   }
 });

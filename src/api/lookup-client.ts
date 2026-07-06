@@ -11,6 +11,8 @@ export interface LookupRequest {
   type: string;
   value: string;
   signal: AbortSignal;
+  /** Extra request-body fields (e.g. allowSubmit for URL scans). */
+  extras?: Record<string, unknown>;
 }
 
 interface ErrorWithStatus {
@@ -42,7 +44,7 @@ export async function callLookup(req: LookupRequest, attempt = 0): Promise<any> 
 
   try {
     const { data, error } = await supabase.functions.invoke(req.edgeFunction, {
-      body: { type: req.type, value: req.value },
+      body: { type: req.type, value: req.value, ...req.extras },
     });
     if (req.signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (error) throw error;

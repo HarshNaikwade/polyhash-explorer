@@ -6,6 +6,8 @@ export interface QueueState<T> {
   results: Record<string, T>;
   /** Provider id used for this run — restored on resume. */
   providerId?: string;
+  /** Extra request-body fields for this run (e.g. allowSubmit) — restored on resume. */
+  extras?: Record<string, unknown>;
 }
 
 export function loadQueue<T>(storageKey: string): QueueState<T> | null {

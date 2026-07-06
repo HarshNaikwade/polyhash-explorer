@@ -9,6 +9,8 @@ export interface ProviderConfig {
   edgeFunction: string;
   /** True for providers with strict daily/per-minute caps that need batched serial calls. */
   rateLimited: boolean;
+  /** True when the provider uses an API key — enables the bring-your-own-key option. */
+  requiresKey: boolean;
 }
 
 export const PROVIDERS: ProviderConfig[] = [
@@ -18,6 +20,7 @@ export const PROVIDERS: ProviderConfig[] = [
     types: ["hash", "ip", "url", "domain"],
     edgeFunction: "lookup-hashes",
     rateLimited: true,
+    requiresKey: true,
   },
   {
     id: "abuseipdb",
@@ -25,6 +28,55 @@ export const PROVIDERS: ProviderConfig[] = [
     types: ["ip"],
     edgeFunction: "lookup-abuseipdb",
     rateLimited: false,
+    requiresKey: true,
+  },
+  {
+    id: "otx",
+    name: "AlienVault OTX",
+    types: ["hash", "ip", "url", "domain"],
+    edgeFunction: "lookup-otx",
+    rateLimited: false,
+    requiresKey: true,
+  },
+  {
+    id: "malwarebazaar",
+    name: "MalwareBazaar",
+    types: ["hash"],
+    edgeFunction: "lookup-malwarebazaar",
+    rateLimited: false,
+    requiresKey: true,
+  },
+  {
+    id: "circl",
+    name: "CIRCL Hashlookup",
+    types: ["hash"],
+    edgeFunction: "lookup-circl",
+    rateLimited: false,
+    requiresKey: false,
+  },
+  {
+    id: "urlhaus",
+    name: "URLhaus",
+    types: ["url", "domain"],
+    edgeFunction: "lookup-urlhaus",
+    rateLimited: false,
+    requiresKey: true,
+  },
+  {
+    id: "greynoise",
+    name: "GreyNoise",
+    types: ["ip"],
+    edgeFunction: "lookup-greynoise",
+    rateLimited: false,
+    requiresKey: true,
+  },
+  {
+    id: "internetdb",
+    name: "Shodan InternetDB",
+    types: ["ip"],
+    edgeFunction: "lookup-internetdb",
+    rateLimited: false,
+    requiresKey: false,
   },
 ];
 

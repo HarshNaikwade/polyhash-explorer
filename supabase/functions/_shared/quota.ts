@@ -3,6 +3,10 @@ import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-
 export const DAILY_LIMITS: Record<string, number> = {
   virustotal: 500,
   abuseipdb: 1000,
+  otx: 10000,
+  malwarebazaar: 1000,
+  urlhaus: 1000,
+  greynoise: 50,
 };
 
 export function getSupabaseAdmin(): SupabaseClient {
@@ -58,7 +62,11 @@ export async function syncQuota(providerId: string, headers: Headers) {
     return;
   }
 
-  // Fallback: decrement
+  // Fallback: atomic decrement (single UPDATE, no read-modify-write race)
+  const { error } = await db.rpc("decrement_quota", { p_provider_id: providerId });
+  if (!error) return;
+
+  // Migration not applied yet — fall back to the racy read/write path
   const { data } = await db
     .from("api_quotas")
     .select("remaining")

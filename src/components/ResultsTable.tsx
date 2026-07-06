@@ -14,8 +14,10 @@ interface ResultsTableProps {
 
 export function friendlyError(err: string): string {
   if (err === "QUOTA_EXCEEDED") return "Quota exceeded";
+  if (err === "RATE_LIMITED") return "Rate limited — retrying";
   if (err.includes("Not a valid")) return err;
   if (err.includes("not found")) return err;
+  if (err.includes("skipped")) return err;
   if (err.includes("API error")) return err;
   if (err.includes("Failed to fetch") || err.includes("NetworkError")) return "Network error";
   if (err.includes("timed out") || err.includes("timeout")) return "Request timed out";

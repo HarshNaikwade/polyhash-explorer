@@ -35,9 +35,12 @@ export async function ensureQuotaFresh(providerId: string): Promise<number> {
   if (!data) return 0;
 
   if (needsReset(data.updated_at)) {
+    // DAILY_LIMITS is the source of truth; syncing rate_limit here keeps the
+    // DB (and the quota UI) converged with code after a limit change.
     const fresh = DAILY_LIMITS[providerId] ?? data.rate_limit;
     await db.from("api_quotas").update({
       remaining: fresh,
+      rate_limit: fresh,
       reset_epoch: 0,
       updated_at: new Date().toISOString(),
     }).eq("provider_id", providerId);
@@ -47,17 +50,24 @@ export async function ensureQuotaFresh(providerId: string): Promise<number> {
   return data.remaining;
 }
 
+/** Parse a rate-limit header into a sane non-negative integer, or null if absent/garbage. */
+function parseHeaderInt(v: string | null): number | null {
+  if (!v) return null;
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n >= 0 && n <= 1_000_000 ? n : null;
+}
+
 /** Apply X-RateLimit-* headers if present, otherwise decrement by 1. */
 export async function syncQuota(providerId: string, headers: Headers) {
-  const limit = headers.get("X-RateLimit-Limit");
-  const remaining = headers.get("X-RateLimit-Remaining");
+  const limit = parseHeaderInt(headers.get("X-RateLimit-Limit"));
+  const remaining = parseHeaderInt(headers.get("X-RateLimit-Remaining"));
 
   const db = getSupabaseAdmin();
 
-  if (remaining || limit) {
+  if (remaining !== null || limit !== null) {
     const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-    if (limit) updates.rate_limit = parseInt(limit, 10);
-    if (remaining) updates.remaining = parseInt(remaining, 10);
+    if (limit !== null) updates.rate_limit = limit;
+    if (remaining !== null) updates.remaining = remaining;
     await db.from("api_quotas").update(updates).eq("provider_id", providerId);
     return;
   }

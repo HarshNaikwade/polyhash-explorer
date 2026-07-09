@@ -72,7 +72,7 @@ const SEVERITY_CLASSES = {
   muted: "text-muted-foreground",
 } as const;
 
-function getColumns(providerId: string): ColumnDef[] {
+function getColumns(providerId: string): ColumnDef<DomainResult>[] {
   return [
     {
       key: "input",

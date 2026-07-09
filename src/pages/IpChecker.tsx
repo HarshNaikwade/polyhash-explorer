@@ -107,7 +107,7 @@ const SEVERITY_CLASSES = {
   ok: "text-accent",
 } as const;
 
-function getColumns(providerId: string): ColumnDef[] {
+function getColumns(providerId: string): ColumnDef<IpResult>[] {
   return [
     {
       key: "input",

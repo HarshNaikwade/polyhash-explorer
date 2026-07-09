@@ -3,8 +3,9 @@ import { supabase } from "@/integrations/supabase/client";
 /** HTTP statuses that should NOT be retried — they indicate a permanent failure. */
 const PERMANENT_ERROR_STATUSES = new Set([400, 404, 422]);
 
-const RETRY_DELAY_MS = 5_000;
-const MAX_RETRIES = 2;
+const BASE_RETRY_DELAY_MS = 2_000;
+const RETRY_JITTER_MS = 1_000;
+export const MAX_RETRIES = 3;
 
 export interface LookupRequest {
   edgeFunction: string;
@@ -13,6 +14,13 @@ export interface LookupRequest {
   signal: AbortSignal;
   /** Extra request-body fields (e.g. allowSubmit for URL scans). */
   extras?: Record<string, unknown>;
+}
+
+/** Minimal shape every edge function returns; provider-specific fields ride along. */
+export interface LookupResult {
+  input: string;
+  error?: string | null;
+  [key: string]: unknown;
 }
 
 interface ErrorWithStatus {
@@ -27,8 +35,8 @@ function isPermanentError(e: ErrorWithStatus): boolean {
   return typeof status === "number" && PERMANENT_ERROR_STATUSES.has(status);
 }
 
-function isAbort(e: any, signal: AbortSignal): boolean {
-  return e?.name === "AbortError" || signal.aborted;
+function isAbort(e: unknown, signal: AbortSignal): boolean {
+  return (e as ErrorWithStatus)?.name === "AbortError" || signal.aborted;
 }
 
 async function delay(ms: number, signal: AbortSignal): Promise<void> {
@@ -39,7 +47,7 @@ async function delay(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** Invoke an edge function with retry-on-transient-error semantics. */
-export async function callLookup(req: LookupRequest, attempt = 0): Promise<any> {
+export async function callLookup(req: LookupRequest, attempt = 0): Promise<LookupResult> {
   if (req.signal.aborted) throw new DOMException("Aborted", "AbortError");
 
   try {
@@ -49,13 +57,16 @@ export async function callLookup(req: LookupRequest, attempt = 0): Promise<any> 
     if (req.signal.aborted) throw new DOMException("Aborted", "AbortError");
     if (error) throw error;
     return data?.result ?? { input: req.value, error: "Empty response" };
-  } catch (e: any) {
+  } catch (e) {
     if (isAbort(e, req.signal)) throw e;
+    const err = e as ErrorWithStatus;
     // Don't retry permanent errors (validation failures, not-found)
-    if (isPermanentError(e) || attempt >= MAX_RETRIES) {
-      return { input: req.value, error: String(e?.message ?? e) };
+    if (isPermanentError(err) || attempt >= MAX_RETRIES) {
+      return { input: req.value, error: String(err?.message ?? e) };
     }
-    await delay(RETRY_DELAY_MS, req.signal);
+    // Exponential backoff with jitter so concurrent workers don't retry in lockstep
+    const backoff = BASE_RETRY_DELAY_MS * 2 ** attempt + Math.random() * RETRY_JITTER_MS;
+    await delay(backoff, req.signal);
     if (req.signal.aborted) throw new DOMException("Aborted", "AbortError");
     return callLookup(req, attempt + 1);
   }

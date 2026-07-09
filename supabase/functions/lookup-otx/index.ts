@@ -1,4 +1,3 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { ensureQuotaFresh, syncQuota } from "../_shared/quota.ts";
 import { TYPE_LABELS } from "../_shared/vt-parsers.ts";
@@ -7,7 +6,7 @@ import { getCachedResult, setCachedResult } from "../_shared/lookup-cache.ts";
 
 const OTX_BASE = "https://otx.alienvault.com/api/v1/indicators";
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   const opts = handleOptions(req);
   if (opts) return opts;
 

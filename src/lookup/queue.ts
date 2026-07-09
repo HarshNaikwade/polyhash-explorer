@@ -1,4 +1,4 @@
-import { callLookup } from "@/api/lookup-client";
+import { callLookup, type LookupResult } from "@/api/lookup-client";
 import { ResultCache } from "./cache";
 import { clearQueue, loadQueue, saveQueue, type QueueState } from "./persistence";
 
@@ -8,9 +8,25 @@ const ABUSEIPDB_CONCURRENCY = 8;
 /** Consecutive per-minute rate-limit backoffs before giving up on the run. */
 const MAX_RATE_LIMIT_WAITS = 3;
 
+/** Sentinel errors handled by dedicated quota UI, not counted as lookup failures. */
+const SENTINEL_ERRORS = new Set(["QUOTA_EXCEEDED", "RATE_LIMITED"]);
+
+/**
+ * BYOK keys ride along with each request but must never reach localStorage:
+ * persisting them would leak the key into queue state and keep a removed key
+ * alive across resumes.
+ */
+function stripSecrets(
+  extras?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  if (!extras || !("userApiKey" in extras)) return extras;
+  const { userApiKey: _secret, ...rest } = extras;
+  return rest;
+}
+
 export interface LookupCallbacks<T> {
   onProgress: (completed: number, total: number, results: T[]) => void;
-  onComplete: (results: T[], quotaExceeded: boolean) => void;
+  onComplete: (results: T[], quotaExceeded: boolean, failedCount: number) => void;
   onError: (msg: string) => void;
 }
 
@@ -70,6 +86,9 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
     let state = loadQueue<T>(storageKey);
     const canResume = state && state.providerId === providerId && state.pending.length > 0;
 
+    // Scrub secrets that older versions persisted into queue state
+    if (state?.extras) state.extras = stripSecrets(state.extras);
+
     if (!canResume) {
       const completed: string[] = [];
       const pending: string[] = [];
@@ -89,20 +108,24 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
           pending.push(v);
         }
       }
-      state = { completed, pending, results, providerId, extras: opts.extras };
+      state = { completed, pending, results, providerId, extras: stripSecrets(opts.extras) };
       saveQueue(storageKey, state);
     }
 
-    const extras = state!.extras ?? opts.extras;
+    // Requests always use the caller's live extras (which carry the current
+    // BYOK key); persisted state.extras is the sanitized fallback.
+    const extras = opts.extras ?? state!.extras;
     const originalForOrder = canResume ? [...state!.completed, ...state!.pending] : unique;
     const total = state!.completed.length + state!.pending.length;
     callbacks.onProgress(state!.completed.length, total, this.orderedResults(state!, originalForOrder));
 
     let quotaExceeded = false;
+    let failedCount = 0;
 
     // Items stay in `pending` until they succeed, so an interrupted run
     // (tab close, quota wall) resumes without losing in-flight indicators.
-    const handleResult = (item: string, result: any) => {
+    const handleResult = (item: string, result: LookupResult) => {
+      if (result?.error && !SENTINEL_ERRORS.has(result.error)) failedCount++;
       const idx = state!.pending.indexOf(item);
       if (idx >= 0) state!.pending.splice(idx, 1);
       const tagged = { ...result, _provider: providerId } as T;
@@ -148,6 +171,11 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
         // AbuseIPDB & others: pool of N concurrent requests
         const queue = [...state!.pending];
 
+        // Per-minute rate-limit backoff shared across workers: the first
+        // worker to hit it opens one wait window that the others join.
+        let rateLimitWaits = 0;
+        let backoffPromise: Promise<void> | null = null;
+
         const worker = async () => {
           while (true) {
             if (signal.aborted || quotaExceeded) return;
@@ -160,6 +188,24 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
               quotaExceeded = true;
               return;
             }
+            if (result.error === "RATE_LIMITED") {
+              // Transient per-minute limit: leave the item queued, back off, retry
+              queue.push(item);
+              if (!backoffPromise) {
+                rateLimitWaits++;
+                if (rateLimitWaits >= MAX_RATE_LIMIT_WAITS) {
+                  quotaExceeded = true;
+                  return;
+                }
+                const wait = this.waitForRateWindow(signal).then(() => {
+                  if (backoffPromise === wait) backoffPromise = null;
+                });
+                backoffPromise = wait;
+              }
+              await backoffPromise;
+              continue;
+            }
+            rateLimitWaits = 0;
             handleResult(item, result);
           }
         };
@@ -170,12 +216,13 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
         );
         await Promise.all(workers);
       }
-    } catch (e: any) {
-      if (e?.name === "AbortError" || signal.aborted) {
+    } catch (e) {
+      const err = e as { name?: string; message?: string };
+      if (err?.name === "AbortError" || signal.aborted) {
         clearQueue(storageKey);
         return;
       }
-      callbacks.onError(String(e?.message ?? e));
+      callbacks.onError(String(err?.message ?? e));
       return;
     }
 
@@ -183,23 +230,23 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
 
     // Keep the queue when the quota wall was hit so tomorrow's visit resumes it.
     if (!quotaExceeded) clearQueue(storageKey);
-    callbacks.onComplete(this.orderedResults(state!, originalForOrder), quotaExceeded);
+    callbacks.onComplete(this.orderedResults(state!, originalForOrder), quotaExceeded, failedCount);
   }
 }
 
 // One runner per storage key: pages run independently (a hash run no longer
 // aborts an IP run), while restarting the same page replaces its own run.
-const runners = new Map<string, LookupRunner<any>>();
+type BaseResult = { input: string; error?: string | null };
+const runners = new Map<string, LookupRunner<BaseResult>>();
 
-export function startLookup<T extends { input: string; error?: string | null }>(
-  opts: StartOptions<T>
-) {
+export function startLookup<T extends BaseResult>(opts: StartOptions<T>) {
   let runner = runners.get(opts.storageKey);
   if (!runner) {
-    runner = new LookupRunner<any>();
+    runner = new LookupRunner<BaseResult>();
     runners.set(opts.storageKey, runner);
   }
-  return runner.start(opts as any);
+  // Safe: each runner only ever receives options for its own page's row type
+  return runner.start(opts as unknown as StartOptions<BaseResult>);
 }
 
 export function stopLookup(storageKey: string) {

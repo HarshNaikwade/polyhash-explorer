@@ -1,4 +1,3 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { validateIndicator } from "../_shared/validate.ts";
 import { getCachedResult, setCachedResult } from "../_shared/lookup-cache.ts";
@@ -10,7 +9,7 @@ import { getCachedResult, setCachedResult } from "../_shared/lookup-cache.ts";
  */
 const CIRCL_BASE = "https://hashlookup.circl.lu/lookup";
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   const opts = handleOptions(req);
   if (opts) return opts;
 

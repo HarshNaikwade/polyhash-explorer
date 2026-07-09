@@ -1,8 +1,17 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import { toast } from "sonner";
 import { startLookup, stopLookup } from "@/lookup/queue";
+import { MAX_RETRIES } from "@/api/lookup-client";
 import { exportCSV } from "@/export/csv";
 import { getProvider, type LookupType } from "@/api/providers";
 import { getByokKey } from "@/lib/byok";
+
+const TYPE_LABELS: Record<LookupType, string> = {
+  hash: "hash",
+  ip: "IP",
+  url: "URL",
+  domain: "domain",
+};
 
 interface UseLookupOptions<T> {
   type: LookupType;
@@ -10,7 +19,7 @@ interface UseLookupOptions<T> {
   defaultProvider: string;
   csvHeaders: { key: string; label: string }[];
   csvFilename: string;
-  csvTransform?: (results: T[], provider: string) => Record<string, any>[];
+  csvTransform?: (results: T[], provider: string) => Record<string, unknown>[];
   csvFilter?: (results: T[], filterState: boolean) => T[];
   /** Extra request-body fields sent with every lookup (e.g. allowSubmit). */
   requestExtras?: Record<string, unknown>;
@@ -71,7 +80,12 @@ export function useLookup<T extends { input: string; error: string | null; _prov
       for (const r of incoming) {
         if (!r || !r.input) continue;
         const existing = next[r.input];
-        if (!existing || (existing.error && !r.error)) {
+        // A result from a different provider always wins (the user explicitly
+        // switched); within the same provider, never let an errored retry
+        // clobber an earlier success.
+        const providerChanged =
+          existing && r._provider && existing._provider !== r._provider;
+        if (!existing || providerChanged || (existing.error && !r.error)) {
           next[r.input] = r;
         }
       }
@@ -92,10 +106,13 @@ export function useLookup<T extends { input: string; error: string | null; _prov
         setLoading(false);
         return;
       }
-      // BYOK: the user's own key (if saved for this provider) rides along with every request
+      // BYOK: the user's own key (if saved for this provider) rides along with
+      // every request. Drop any stale key from persisted extras first, so a
+      // removed key can never be resurrected by a resumed run.
+      const { userApiKey: _stale, ...cleanExtras } = (extras ?? {}) as Record<string, unknown>;
       const byokKey = prov.requiresKey ? getByokKey(providerId) : null;
       const mergedExtras = {
-        ...(extras ?? {}),
+        ...cleanExtras,
         ...(byokKey ? { userApiKey: byokKey } : {}),
       };
       startLookup<T>({
@@ -113,15 +130,25 @@ export function useLookup<T extends { input: string; error: string | null; _prov
             setProgress({ completed: completed + alreadyComplete, total: totalForProgress });
             mergeResults(res);
           },
-          onComplete: (res, quota) => {
+          onComplete: (res, quota, failedCount) => {
             if (!mountedRef.current) return;
             mergeResults(res);
             setQuotaExceeded(quota);
             setLoading(false);
+            if (failedCount > 0) {
+              toast.error(
+                `${failedCount} ${TYPE_LABELS[type]} lookup${failedCount === 1 ? "" : "s"} failed after ${MAX_RETRIES} retries`,
+                {
+                  description: "Failed rows are marked in the results. Press Check again to retry only the failed ones.",
+                  duration: 10_000,
+                }
+              );
+            }
           },
-          onError: () => {
+          onError: (msg) => {
             if (!mountedRef.current) return;
             setLoading(false);
+            toast.error(`Lookup failed: ${msg}`);
           },
         },
       });
@@ -153,7 +180,12 @@ export function useLookup<T extends { input: string; error: string | null; _prov
   const handleLookup = useCallback(() => {
     if (allValues.length === 0) return;
     const unique = Array.from(new Set(allValues.map((v) => v.trim()).filter(Boolean)));
-    const remaining = unique.filter((v) => !resultsMap[v] || resultsMap[v].error);
+    // Re-check a value when it has no result, an errored result, or a result
+    // from a different provider (switching providers re-runs the batch).
+    const remaining = unique.filter((v) => {
+      const existing = resultsMap[v];
+      return !existing || existing.error || existing._provider !== provider;
+    });
     if (remaining.length === 0) return;
 
     setLoading(true);
@@ -173,7 +205,7 @@ export function useLookup<T extends { input: string; error: string | null; _prov
 
   const handleExportCSV = useCallback(() => {
     if (results.length === 0) return;
-    let exportData: Record<string, any>[] = results;
+    let exportData: T[] | Record<string, unknown>[] = results;
     if (csvFilter) exportData = csvFilter(results, filterActive);
     if (csvTransform) exportData = csvTransform(exportData as T[], provider);
     exportCSV(exportData, csvHeaders, csvFilename);

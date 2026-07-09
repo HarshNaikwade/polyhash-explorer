@@ -1,15 +1,21 @@
 import { AlertTriangle } from "lucide-react";
 
-export interface ColumnDef {
+export interface ColumnDef<Row = Record<string, unknown>> {
   key: string;
   label: string;
   fallback?: string;
-  render?: (value: any, row: any) => React.ReactNode;
+  render?: (value: React.ReactNode, row: Row) => React.ReactNode;
 }
 
-interface ResultsTableProps {
-  results: any[];
-  columns: ColumnDef[];
+/** Minimum shape a result row must have; provider-specific fields ride along. */
+interface BaseRow {
+  input: string;
+  error?: string | null;
+}
+
+interface ResultsTableProps<Row extends BaseRow> {
+  results: Row[];
+  columns: ColumnDef<Row>[];
 }
 
 export function friendlyError(err: string): string {
@@ -24,7 +30,7 @@ export function friendlyError(err: string): string {
   return "Lookup failed";
 }
 
-export const ResultsTable = ({ results, columns }: ResultsTableProps) => {
+export const ResultsTable = <Row extends BaseRow>({ results, columns }: ResultsTableProps<Row>) => {
   return (
     <div className="glass rounded-xl overflow-hidden">
       <div className="overflow-x-auto -webkit-overflow-scrolling-touch">
@@ -55,17 +61,17 @@ export const ResultsTable = ({ results, columns }: ResultsTableProps) => {
                 className="border-t border-border/20 hover:bg-muted/30 transition-colors"
               >
                 {columns.map((c) => {
+                  const val = (r as Record<string, unknown>)[c.key] as React.ReactNode;
                   if (c.render) {
                     return (
                       <td
                         key={c.key}
                         className="px-3 sm:px-4 py-2.5 text-foreground/80 max-w-[180px] sm:max-w-[220px] truncate"
                       >
-                        {c.render(r[c.key], r)}
+                        {c.render(val, r)}
                       </td>
                     );
                   }
-                  const val = r[c.key];
                   const display = val ?? (c.fallback || "—");
                   return (
                     <td

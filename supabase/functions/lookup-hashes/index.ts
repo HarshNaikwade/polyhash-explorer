@@ -1,4 +1,3 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { ensureQuotaFresh, syncQuota } from "../_shared/quota.ts";
 import { getStats, flattenCategories, vtUrlId, TYPE_LABELS } from "../_shared/vt-parsers.ts";
@@ -24,7 +23,7 @@ async function vtFetch(path: string, apiKey: string, trackQuota: boolean, init?:
   return res;
 }
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   const opts = handleOptions(req);
   if (opts) return opts;
 

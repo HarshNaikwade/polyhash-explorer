@@ -27,7 +27,12 @@ VALUES
   ('greynoise',     50,    50,    0, now())
 ON CONFLICT (provider_id) DO NOTHING;
 
--- Atomic quota decrement used by edge functions
+-- Atomic quota decrement used by edge functions.
+-- 20260706000000 already created this function with RETURNS integer, and
+-- Postgres rejects changing a return type via CREATE OR REPLACE (42P13) —
+-- drop first so this migration replays cleanly on a fresh database.
+DROP FUNCTION IF EXISTS public.decrement_quota(text);
+
 CREATE OR REPLACE FUNCTION public.decrement_quota(p_provider_id text)
 RETURNS void
 LANGUAGE sql

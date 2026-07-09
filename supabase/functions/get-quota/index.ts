@@ -1,8 +1,7 @@
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { handleOptions, jsonResponse } from "../_shared/cors.ts";
 import { getSupabaseAdmin, needsReset, DAILY_LIMITS } from "../_shared/quota.ts";
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   const opts = handleOptions(req);
   if (opts) return opts;
 

@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      api_keys: {
+        Row: {
+          created_at: string
+          id: string
+          key_hash: string
+          last_used_at: string | null
+          name: string
+          rate_limit_per_min: number
+          revoked: boolean
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          key_hash: string
+          last_used_at?: string | null
+          name: string
+          rate_limit_per_min?: number
+          revoked?: boolean
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          key_hash?: string
+          last_used_at?: string | null
+          name?: string
+          rate_limit_per_min?: number
+          revoked?: boolean
+        }
+        Relationships: []
+      }
       api_quotas: {
         Row: {
           provider_id: string
@@ -35,6 +65,83 @@ export type Database = {
           remaining?: number
           reset_epoch?: number
           updated_at?: string
+        }
+        Relationships: []
+      }
+      api_rate_counters: {
+        Row: {
+          count: number
+          key_id: string
+          window_start: string
+        }
+        Insert: {
+          count?: number
+          key_id: string
+          window_start: string
+        }
+        Update: {
+          count?: number
+          key_id?: string
+          window_start?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "api_rate_counters_key_id_fkey"
+            columns: ["key_id"]
+            isOneToOne: false
+            referencedRelation: "api_keys"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      intel_indicators: {
+        Row: {
+          confidence: number
+          first_seen: string
+          indicator: string
+          last_seen: string
+          lookup_type: string
+          modified_at: string
+          sources: Json
+          stix_id: string
+          verdict: string
+        }
+        Insert: {
+          confidence: number
+          first_seen?: string
+          indicator: string
+          last_seen?: string
+          lookup_type: string
+          modified_at?: string
+          sources?: Json
+          stix_id: string
+          verdict: string
+        }
+        Update: {
+          confidence?: number
+          first_seen?: string
+          indicator?: string
+          last_seen?: string
+          lookup_type?: string
+          modified_at?: string
+          sources?: Json
+          stix_id?: string
+          verdict?: string
+        }
+        Relationships: []
+      }
+      intel_sync_state: {
+        Row: {
+          id: boolean
+          synced_through: string
+        }
+        Insert: {
+          id?: boolean
+          synced_through?: string
+        }
+        Update: {
+          id?: boolean
+          synced_through?: string
         }
         Relationships: []
       }
@@ -67,7 +174,13 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      bump_api_rate: { Args: { p_key_id: string }; Returns: number }
+      create_api_key: {
+        Args: { p_name: string; p_rate_limit?: number }
+        Returns: string
+      }
       decrement_quota: { Args: { p_provider_id: string }; Returns: undefined }
+      revoke_api_key: { Args: { p_name: string }; Returns: boolean }
     }
     Enums: {
       [_ in never]: never

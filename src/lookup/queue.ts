@@ -128,10 +128,10 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
       if (result?.error && !SENTINEL_ERRORS.has(result.error)) failedCount++;
       const idx = state!.pending.indexOf(item);
       if (idx >= 0) state!.pending.splice(idx, 1);
-      const tagged = { ...result, _provider: providerId } as T;
+      const tagged = { ...result, _provider: providerId } as unknown as T;
       state!.completed.push(item);
       state!.results[item] = tagged;
-      cache.set(item, result);
+      cache.set(item, result as unknown as LookupResult);
       saveQueue(storageKey, state!);
       callbacks.onProgress(state!.completed.length, total, this.orderedResults(state!, originalForOrder));
     };

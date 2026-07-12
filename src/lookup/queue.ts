@@ -131,7 +131,7 @@ export class LookupRunner<T extends { input: string; error?: string | null }> {
       const tagged = { ...result, _provider: providerId } as unknown as T;
       state!.completed.push(item);
       state!.results[item] = tagged;
-      cache.set(item, result as unknown as LookupResult);
+      cache.set(item, tagged);
       saveQueue(storageKey, state!);
       callbacks.onProgress(state!.completed.length, total, this.orderedResults(state!, originalForOrder));
     };

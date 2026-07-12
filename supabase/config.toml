@@ -1,1 +1,15 @@
 project_id = "gdpnzazqwkvkfvcuwvnk"
+
+# Machine API: external workflows/SIEMs authenticate with our own API keys
+# (x-api-key / Basic auth), not Supabase JWTs — JWT verification must be off.
+[functions.api-sanitize]
+verify_jwt = false
+
+[functions.api-enrich]
+verify_jwt = false
+
+[functions.api-stix]
+verify_jwt = false
+
+[functions.taxii]
+verify_jwt = false

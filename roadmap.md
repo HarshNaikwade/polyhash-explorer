@@ -1,2 +1,2 @@
 ## API recovery
-- [ ] Resume the hosted backend and verify the quota, lookup, and external API endpoints.
+- [ ] Verify quota, lookup, and external API endpoints — blocked: hosted backend remains in startup state after resume.
